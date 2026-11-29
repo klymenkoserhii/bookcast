@@ -61,7 +61,8 @@ function dictionarySource(entry, activeBook, activeChapter) {
   const title = sameChapter ? document.title : book.replaceAll("-", " ");
   link.className = "dictionary-source";
   link.textContent = sameChapter ? `${title} · §${unit}` : `${title} · Chapter ${chapter} · §${unit}`;
-  link.href = `../${book}/chapter-${String(chapter).padStart(2, "0")}.html#u-${unit}`;
+  const anchor = `#u-${unit}`;
+  link.href = sameChapter ? anchor : `../${book}/chapter-${String(chapter).padStart(2, "0")}.html${anchor}`;
   return link;
 }
 

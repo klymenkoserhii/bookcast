@@ -159,7 +159,13 @@ test('only opted-in hosted chapters load Firebase for the dictionary', async ({ 
 
 test('signed-in readers can browse shared glosses, manage their own, and return to a passage', async ({ page }) => {
   await mockFirebase(page, true);
-  await page.goto(pilot);
+  // Cloudflare serves the chapter at its extensionless URL.
+  const cleanPilot = pilot.replace(/\.html$/, '');
+  await page.route(`**${cleanPilot}`, route => route.fulfill({
+    path: resolve('public', `.${pilot}`),
+  }));
+  await page.goto(cleanPilot);
+  await expect(page).toHaveURL(url => url.pathname === cleanPilot);
   await page.evaluate(() => {
     const entry = {
       term: 'rozgryźć', termKey: 'rozgryźć', book: 'scena-teatralna-trojki', chapter: 2, unit: 145,
@@ -213,7 +219,7 @@ test('signed-in readers can browse shared glosses, manage their own, and return 
   await panel.getByLabel('All entries').check();
   await expect(shared).toBeVisible();
   await shared.getByRole('link').click();
-  await expect(page).toHaveURL(/#u-144$/);
+  await expect(page).toHaveURL(url => url.pathname === cleanPilot && url.hash === '#u-144');
   await expect(page.locator('#u-144')).toHaveClass(/is-selected/);
   await expect(panel).toBeHidden();
   await expect(open).toBeFocused();

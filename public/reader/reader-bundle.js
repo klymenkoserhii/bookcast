@@ -883,7 +883,8 @@ function dictionarySource(entry, activeBook, activeChapter) {
   const title = sameChapter ? document.title : book.replaceAll("-", " ");
   link.className = "dictionary-source";
   link.textContent = sameChapter ? `${title} · §${unit}` : `${title} · Chapter ${chapter} · §${unit}`;
-  link.href = `../${book}/chapter-${String(chapter).padStart(2, "0")}.html#u-${unit}`;
+  const anchor = `#u-${unit}`;
+  link.href = sameChapter ? anchor : `../${book}/chapter-${String(chapter).padStart(2, "0")}.html${anchor}`;
   return link;
 }
 
@@ -1298,8 +1299,8 @@ function addDictionaryControls(book, chapter, db, firestore, auth, authSdk) {
 
 async function initDictionary() {
   if (!/^https?:$/.test(location.protocol) || !window.isSecureContext) return;
-  const path = /\/([a-z0-9-]+)\/(chapter-(\d+)\.html)$/.exec(location.pathname);
-  if (!path || !dictionaryChapters.has(`${path[1]}/${path[2]}`)) return;
+  const path = /\/([a-z0-9-]+)\/(chapter-(\d+))(?:\.html)?$/.exec(location.pathname);
+  if (!path || !dictionaryChapters.has(`${path[1]}/${path[2]}.html`)) return;
   try {
     const [{ initializeApp }, authSdk, firestore] = await Promise.all([
       import("https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js"),
