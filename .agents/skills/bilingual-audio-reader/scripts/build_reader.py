@@ -166,6 +166,42 @@ def word_timings(units, asr_words: Sequence[Dict]) -> Optional[List[List[List[fl
     return result
 
 
+def fill_merged_starts(
+    times: List[Optional[float]],
+    word_times: Optional[List[List[List[float]]]],
+    meta: List[Dict],
+) -> List[Optional[float]]:
+    """Give merged (start=None) units a playable start taken from their first word.
+
+    align_audio.py merges a too-short section into its neighbour and records
+    start=null, which used to leave that card's play button disabled for good.
+    The merged unit's own word timings still carry a reliable timestamp, so use
+    it, clamped between the neighbouring section starts to keep boundaries
+    monotonic (the previous section ends where the merged one begins).
+    """
+    if not word_times:
+        return times
+    for i, t in enumerate(times):
+        if t is not None:
+            continue
+        wt = word_times[i] if i < len(word_times) else None
+        if not wt or not wt[0]:
+            continue
+        lo = max((times[j] for j in range(i) if times[j] is not None), default=0.0)
+        hi = next((times[j] for j in range(i + 1, len(times)) if times[j] is not None), None)
+        cand = round(float(wt[0][0]), 2)
+        if cand <= lo:
+            cand = round(lo + 0.01, 2)
+        if hi is not None and cand >= hi:
+            cand = round(hi - 0.01, 2)
+        times[i] = cand
+        note = "start derived from word timings"
+        m = meta[i] if i < len(meta) else None
+        if m is not None:
+            m["note"] = f"{m['note']}; {note}" if m.get("note") else note
+    return times
+
+
 def chapter_json(units, times) -> str:
     rows = []
     for i, u in enumerate(units):
@@ -249,6 +285,9 @@ def main() -> int:
     stem = args.markdown.stem
     asr_path = args.asr or args.markdown.with_suffix(".asr.json")
     word_times = word_timings(units, load_words(asr_path))
+    # Merged sections (start=null) would render a permanently disabled play
+    # button: give them their first word's timestamp so every card is playable.
+    fill_merged_starts(times, word_times, meta)
     if args.title is None:
         first = next((l for l in args.markdown.read_text(encoding="utf-8").splitlines()
                       if l.startswith("#")), "")

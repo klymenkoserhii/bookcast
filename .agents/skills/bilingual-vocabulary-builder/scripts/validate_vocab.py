@@ -10,7 +10,8 @@ CSV present; reader card id missing; reader CHAPTER not 1:1 with the markdown un
 REVIEW (printed, exit unaffected): `possible_earlier`, a stem heuristic that often fires
 falsely (e.g. 'ostatni' vs 'ostatnie', preposition 'mimo' vs the phrase 'mimo woli');
 look at each one, relink if the word really occurs earlier.
---add-anchor inserts `card.id = "u-" + (i + 1);` into the reader if absent.
+--add-anchor inserts `card.id = "u-" + (i + 1);` into an inlined reader if absent;
+readers that load the shared `public/reader/` scripts are checked there instead.
 """
 import argparse
 import json
@@ -85,14 +86,29 @@ check(not (d / f"chapter-{nn}.vocab.csv").exists(), "a CSV exists (not requested
 
 reader_path = h / f"chapter-{nn}.html"
 reader = reader_path.read_text(encoding="utf-8")
-if ANCHOR not in reader:
+
+
+def has_anchor(page: str) -> bool:
+    """The card builder may live in a shared script (public/reader/) instead of the page."""
+    if ANCHOR in page:
+        return True
+    for src in re.findall(r'<script[^>]+src="([^"]+)"', page):
+        if src.startswith(("http://", "https://", "//")):
+            continue
+        p = (reader_path.parent / src.split("?")[0]).resolve()
+        if p.is_file() and ANCHOR in p.read_text(encoding="utf-8"):
+            return True
+    return False
+
+
+if not has_anchor(reader):
     if a.add_anchor:
         new, n = re.subn(r'^(\s*)card\.className = "unit";\n', lambda m: f'{m.group(0)}{m.group(1)}{ANCHOR}   // stable anchor: vocabulary pages link to chapter-NN.html#u-N\n', reader, count=1, flags=re.M)
         if n:
             reader_path.write_text(new, encoding="utf-8")
             reader = new
             print("added reader anchor")
-    check(ANCHOR in reader, "reader has no card.id = \"u-\" + (i + 1) anchor (use --add-anchor)")
+    check(has_anchor(reader), "reader has no card.id = \"u-\" + (i + 1) anchor in the page or its shared scripts (use --add-anchor)")
 m = re.search(r"const CHAPTER = (\[.*?\n\]);", reader, re.S)
 if m:
     arr = json.loads(m.group(1))

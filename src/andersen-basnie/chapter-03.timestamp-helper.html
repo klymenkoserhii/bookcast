@@ -1,0 +1,768 @@
+<!doctype html>
+<!--
+  ==========================================================================
+  timestamp-helper.html — manual boundary stamping (standalone)
+  ··········································································
+  Use this when align_audio.py got a boundary wrong, or to build timestamps
+  by ear for a chapter you have not run ASR on.
+
+  HOW IT WORKS
+  1. Open this file next to ../../public/andersen-basnie/audio/chapter-03.webm (or use "Load MP3…").
+  2. Press  ▶ Play  (or the P key).
+  3. At the exact moment each Polish section STARTS, press  SPACE.
+     The stamp lands on the highlighted row and the cursor moves to the
+     next row automatically — so you just follow the recording and tap.
+  4. SPACE again = play/pause.  BACKSPACE = undo last stamp.  ↑/↓ = move row.
+  5. Copy the generated `const AUDIO_TIMES = [...]` block into
+     chapter-03.html (section 2), replacing the old array. That is all.
+
+  Rows are pre-filled with the current AUDIO_TIMES, so you only need to
+  correct the ones that are off. Times are in seconds, editable by hand.
+  ==========================================================================
+-->
+<html lang="pl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baśnie · Rozdział III — timestamp helper</title>
+<style>
+  :root {
+    --bg:#fbfaf7; --surface:#fff; --ink:#15140f; --ink-soft:#3d3a33; --muted:#7c766c;
+    --line:#e5e0d6; --line-strong:#d3ccbe; --accent:#2c6e4f; --accent-soft:#e6f1ea;
+    --accent-ink:#fff; --warn:#b4541f; --warn-soft:#fdf0ea; --shadow:0 1px 2px rgba(24,20,10,.05),0 6px 18px rgba(24,20,10,.04);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --serif: "Iowan Old Style", Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  html[data-theme="dark"] {
+    --bg:#12120f; --surface:#1b1a16; --ink:#f2efe6; --ink-soft:#d6d1c4; --muted:#9a9486;
+    --line:#2b2924; --line-strong:#3b3831; --accent:#7fc9a2; --accent-soft:#1e2b23;
+    --accent-ink:#10231a; --warn:#e0a07c; --warn-soft:#2a1a14;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.28);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;font-size:15px}
+
+  header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 90%,transparent);
+         backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .hrow{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+  h1{font-family:var(--serif);font-size:1rem;margin:0;flex:1 1 220px;font-weight:600}
+  h1 small{display:block;font-family:var(--sans);font-size:.7rem;color:var(--muted);font-weight:400}
+
+  .transport{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  button{font:inherit;font-size:.8rem;padding:6px 11px;border-radius:999px;border:1px solid var(--line);
+         background:var(--surface);color:var(--ink-soft);cursor:pointer;white-space:nowrap}
+  button:hover{border-color:var(--line-strong)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  button.ghost{background:transparent}
+  button.danger{color:var(--warn);border-color:var(--line)}
+  .time{font-family:var(--mono);font-size:1.5rem;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .time small{font-size:.75rem;color:var(--muted);letter-spacing:0}
+
+  main{max-width:1080px;margin:0 auto;padding:14px 16px 120px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .panel h2{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+            margin:0;padding:12px 14px 8px;font-weight:600}
+
+  .seek{width:100%;accent-color:var(--accent);margin:0;padding:0 14px 10px;cursor:pointer}
+  .bar{padding:0 14px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  ol.rows{list-style:none;margin:0;padding:0 6px 10px;max-height:62vh;overflow:auto}
+  li.row{display:flex;gap:10px;align-items:center;padding:7px 8px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  li.row:hover{background:color-mix(in srgb,var(--accent-soft) 55%,transparent)}
+  li.row.active{border-color:var(--accent);background:var(--accent-soft)}
+  li.row.empty .val{color:var(--warn)}
+  .idx{font-family:var(--mono);font-size:.7rem;color:var(--muted);width:26px;flex:none;text-align:right}
+  .txt{flex:1;min-width:0;font-size:.82rem;color:var(--ink-soft);
+       white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .val{font-family:var(--mono);font-size:.78rem;width:62px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
+  input.t{font-family:var(--mono);font-size:.76rem;width:72px;flex:none;text-align:right;
+          padding:3px 5px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+  .stamp{font-size:.7rem;padding:2px 7px;flex:none}
+
+  pre#out{margin:0;padding:10px 12px 14px;font-family:var(--mono);font-size:.68rem;line-height:1.5;
+          max-height:44vh;overflow:auto;white-space:pre;color:var(--ink-soft);
+          border-top:1px solid var(--line);background:var(--bg);border-radius:0 0 14px 14px}
+  .hint{font-size:.75rem;color:var(--muted);margin:0;padding:0 14px 12px}
+  kbd{font-family:var(--mono);font-size:.7rem;padding:1px 5px;border:1px solid var(--line-strong);
+      border-radius:5px;background:var(--bg-soft,#f4f1ea)}
+  .flash{animation:flash .45s ease}
+  @keyframes flash{0%{background:var(--accent-soft)}100%{background:transparent}}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;background:var(--ink);color:var(--bg);
+         padding:8px 14px;border-radius:999px;font-size:.8rem;opacity:0;pointer-events:none;transition:opacity .25s}
+  .toast.show{opacity:.94}
+  .file{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;color:var(--muted)}
+  .file input{font-size:.72rem;max-width:180px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hrow">
+    <h1>Timestamp helper<small>Baśnie · Rozdział III · tap <kbd>Space</kbd> at every PL section start</small></h1>
+    <div class="transport">
+      <button id="play" class="primary" type="button">▶ Play</button>
+      <span class="time"><span id="tnow">0:00.0</span> <small>/ <span id="tdur">0:00</span></small></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Sections — <span id="counter">0</span> stamped</h2>
+    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+    <div class="bar">
+      <button id="undo" class="ghost" type="button" title="Backspace">↩ Undo</button>
+      <button id="markNext" type="button" title="Space">⟵ Stamp here</button>
+      <button id="clear" class="ghost danger" type="button">Clear all</button>
+      <label class="file">MP3 <input id="file" type="file" accept="audio/*"></label>
+    </div>
+    <ol class="rows" id="rows"></ol>
+  </section>
+
+  <section class="panel">
+    <h2>Generated array</h2>
+    <p class="hint">
+      <kbd>Space</kbd> stamp · <kbd>P</kbd> play/pause · <kbd>↑↓</kbd> row ·
+      <kbd>Enter</kbd> seek to row · <kbd>Backspace</kbd> undo
+    </p>
+    <div class="bar">
+      <button id="copy" class="primary" type="button">Copy</button>
+      <button id="download" type="button">Download .js</button>
+      <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">🌙</button>
+    </div>
+    <pre id="out"></pre>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<audio id="audio" src="../../public/andersen-basnie/audio/chapter-03.webm" preload="metadata"></audio>
+
+<script>
+"use strict";
+
+/* ===================================================================== */
+/* 1. DATA — sections from the same Markdown (start = current values)    */
+/* ===================================================================== */
+const SECTIONS = [
+ {
+  "i": 0,
+  "pl": "Przy kolebce chorego dziecka siedziała matka bardzo niespokojna o swoje ukochane maleństwo. Ze smutkiem patrzyła na bladą twarzyczkę i zamknięte oczy dzieciny, z niepokojem śledziła jego ciężki oddech, to znów zwracała oczy łez pełne ku niebu.",
+  "start": 5.78
+ },
+ {
+  "i": 1,
+  "pl": "Wtem ktoś zapukał do drzwi. Był to ubogi staruszek otulony derką, jaką otulają konie, gdyż na świecie mróz był potężny, a wiatr ostry siekł po twarzy jakby nożem.",
+  "start": 25.04
+ },
+ {
+  "i": 2,
+  "pl": "Dziecię zasnęło właśnie, a że staruszek drżał z zimna, więc poczciwa kobieta prędko zagrzała piwa, aby ubogi miał się czym rozgrzać choć trochę. Usiadł on obok kołyski dziecięcia i patrzył na nie długo i uważnie; matka usiadła także z drugiej strony i gładziła chudą, maleńką rączynę.",
+  "start": 39.07
+ },
+ {
+  "i": 3,
+  "pl": "— Prawda, że ono wyzdrowieje? — rzekła. — Jak ci się zdaje? Przecież Bóg jest dobry, więc mi go nie zabierze?",
+  "start": 60.59
+ },
+ {
+  "i": 4,
+  "pl": "Staruszek skinął głową jakoś dziwnie i nic nie odpowiedział. Po twarzy kobiety łzy spływały powoli, pochyliła głowę i zasnęła.",
+  "start": 69.38
+ },
+ {
+  "i": 5,
+  "pl": "Przez trzy dni i trzy noce czuwała przy dziecku, a teraz zasnęła na jedną chwileczkę. Zbudziła się natychmiast przestraszona, drżąc z zimna.",
+  "start": 79.7
+ },
+ {
+  "i": 6,
+  "pl": "— Co to jest? — zapytała, oglądając się na wszystkie strony. Staruszek zniknął i dziecka nie było w kołysce: zabrał je z sobą.",
+  "start": 92.12
+ },
+ {
+  "i": 7,
+  "pl": "Stary zegar w kącie odezwał się głuchym mruczeniem, ciężka waga osunęła się do samej ziemi i — bum! Upadła. Stary zegar stanął.",
+  "start": 102.82
+ },
+ {
+  "i": 8,
+  "pl": "Biedna matka z krzykiem wybiegła z pokoju, wołając dziecka swego.",
+  "start": 113.19
+ },
+ {
+  "i": 9,
+  "pl": "Ale nikogo nie było na ulicy, tylko śnieg biały, miękki.",
+  "start": 118.07
+ },
+ {
+  "i": 10,
+  "pl": "Pod ścianą jednak siedziała kobieta w długiej, żałobnej sukni.",
+  "start": 123.48
+ },
+ {
+  "i": 11,
+  "pl": "— Nie wołaj nadaremnie — rzekła cichym głosem. — Śmierć była w twoim domu. Widziałam, jak wychodziła stamtąd z małym dzieckiem: zabrała je. Biegnie ona prędzej od wiatru i burzy, a co raz weźmie, tego nie zwraca już nigdy.",
+  "start": 127.6
+ },
+ {
+  "i": 12,
+  "pl": "— Powiedz mi tylko, którą drogą poszła — pytała nieszczęsna matka. — Powiedz tylko w którą stronę, a ja ją znajdę!",
+  "start": 145.42
+ },
+ {
+  "i": 13,
+  "pl": "— Wiem, w którą stronę poszła — odparła czarno ubrana kobieta — mogę ci wskazać jej drogę, ale musisz mi przedtem zaśpiewać wszystkie te śliczne piosenki, które śpiewałaś co dzień przy kolebce swego dziecięcia.",
+  "start": 154.66
+ },
+ {
+  "i": 14,
+  "pl": "Polubiłam je bardzo; jestem ciemną nocą i przychodziłam tu co wieczór słuchać twojego śpiewu; słuchałam do rana i patrzałam na łzy twoje, gdy śpiewałaś.",
+  "start": 168.5
+ },
+ {
+  "i": 15,
+  "pl": "— Zaśpiewam ci je wszystkie, wszystkie co do jednej, lecz teraz nie zatrzymuj mnie, o nocy ciemna! Pozwól mi śpieszyć, pozwól biec za dzieckiem.",
+  "start": 179.44
+ },
+ {
+  "i": 16,
+  "pl": "Lecz noc siedziała cicha i milcząca.",
+  "start": 188.84
+ },
+ {
+  "i": 17,
+  "pl": "Wtedy biedna matka załamała ręce i zaczęła śpiewać, płacząc. Płynęły śliczne pieśni, ale łez płynęło więcej. W końcu noc rzekła:",
+  "start": 192.23
+ },
+ {
+  "i": 18,
+  "pl": "— Idźże teraz na prawo, aż do jodłowego lasu. Tam zniknęła śmierć z twą dzieciną.",
+  "start": 202.5
+ },
+ {
+  "i": 19,
+  "pl": "Kobieta pobiegła. Las był ciemny, ale ścieżkę widzieć było można, więc śpieszyła. W głębi lasu jednakże drogi się krzyżowały, rozchodziły w strony przeciwne i biedna nie wiedziała, którą obrać. Wtem spojrzała na krzak cierniowy, na którym, zamiast liści i kwiatów, wisiały sople zmarzniętego szronu.",
+  "start": 209.22
+ },
+ {
+  "i": 20,
+  "pl": "— Czy nie widziałeś, w którą stronę poszła śmierć z moim dzieckiem? — zapytała matka.",
+  "start": 229.84
+ },
+ {
+  "i": 21,
+  "pl": "— Widziałem — szepnął krzak — nie powiem ci jednak, dopóki mnie nie ogrzejesz na swej piersi. Przemarzłem aż do rdzenia, w lód się zmienię za chwilę.",
+  "start": 235.55
+ },
+ {
+  "i": 22,
+  "pl": "Nie namyślając się, biedna kobieta przycisnęła do piersi nagi krzak cierniowy. Ze zranionego ciała krople krwi spływać zaczęły, krople krwi ciepłej. Lecz z nagich gałązek wystrzeliły listeczki, potem pączki białe i krzak cierniowy zakwitł pośród zimy, tak gorącym było serce biednej matki.",
+  "start": 246.98
+ },
+ {
+  "i": 23,
+  "pl": "Wtedy wskazał jej drogę, którą śmierć poszła z jej dzieckiem.",
+  "start": 268.64
+ },
+ {
+  "i": 24,
+  "pl": "I biegła znowu, a biegła tak długo, aż niezmierne jezioro zagrodziło jej drogę. Nie było na nim łodzi ani statku. Cienka powłoka lodu mostu zastąpić nie mogła, ale nie pozwalała przepłynąć na stronę przeciwną. Co tu począć? Matka dostać się tam musi; bo tam jej dziecię!",
+  "start": 273.01
+ },
+ {
+  "i": 25,
+  "pl": "Upadła na ziemię i zaczęła pić wodę. Wypić jezioro całe? Czyż człowiek podoła? Ale ona myślała, że cud stać się może.",
+  "start": 293.78
+ },
+ {
+  "i": 26,
+  "pl": "— Nie, tego nie dokażesz — rzekło jej jezioro — starajmy się lepiej coś na to poradzić. Ja lubię bardzo perły, na dnie mam skarb cały, lecz twoje oczy są piękniejsze od wszystkich; takich czystych i jasnych pereł nikt nie widział. Oddaj mi je.",
+  "start": 303.04
+ },
+ {
+  "i": 27,
+  "pl": "Za to zaniosę cię do ogrodu śmierci; znajdziesz tam wszelkie kwiaty i rośliny, a każda z nich to życie człowieka.",
+  "start": 321.46
+ },
+ {
+  "i": 28,
+  "pl": "— Czegoż bym nie oddała, aby ocalić dziecko — rzekła biedna kobieta. — Wypłaczę oczy moje, byleś mnie zaniosło do strasznego ogrodu śmierci.",
+  "start": 330.68
+ },
+ {
+  "i": 29,
+  "pl": "I płakała tak bardzo, że jasne jej oczy wypłynęły i wpadły do wodnej otchłani; a wówczas fale podniosły ją lekko i płynęła, bujając się na nich łagodnie, aż do przeciwnego brzegu. Tu wznosił się gmach dziwny: niby zamek, niby ogród, pełen gór i przepaści.",
+  "start": 339.94
+ },
+ {
+  "i": 30,
+  "pl": "Nieszczęśliwa matka widzieć go jednak nie mogła, gdyż zostawiła oczy na dnie głębokiego, zielonego jeziora.",
+  "start": 360.76
+ },
+ {
+  "i": 31,
+  "pl": "— Gdzież mam teraz szukać śmierci, która zabrała mi dziecko? — zawołała głosem żałosnym.",
+  "start": 368.32
+ },
+ {
+  "i": 32,
+  "pl": "— Nie powróciła jeszcze — odparła jej stara siwa niewiasta, która czuwała tutaj nad kwitnącymi roślinami. — Ale skąd się tu wzięłaś, żyjąca istoto? Kto ci pokazał drogę, kto cię przywiódł?",
+  "start": 374.32
+ },
+ {
+  "i": 33,
+  "pl": "— Bóg dobry mnie tu przywiódł. On jest miłosierny i ulitował się nad sercem matki. I ty się ulitujesz. Powiedz mi, gdzie dziecię moje?",
+  "start": 387.37
+ },
+ {
+  "i": 34,
+  "pl": "— Tego nie wiem — odpowiedziała staruszka — nie znam go przecież, a ty nie masz oczu, więc jakże je poznać możesz? Wiele drzew i kwiatów tej nocy powiędło i śmierć nadleci wkrótce, aby je z tego ogrodu usunąć. Zapewne między nimi jest dziecię twoje.",
+  "start": 395.57
+ },
+ {
+  "i": 35,
+  "pl": "Wiesz przecie, że każdy człowiek ma drzewo swoje albo kwiatek drobny w ogrodzie śmierci; rośliny te z pozoru nie różnią się niczym od zwykłych roślin ziemskich, ale w każdej z nich bije serce. Może rozpoznasz bicie serca swego dziecka?",
+  "start": 412.46
+ },
+ {
+  "i": 36,
+  "pl": "Ale co mi dasz za to, jeżeli ci powiem, jak należy dalej postąpić?",
+  "start": 427.24
+ },
+ {
+  "i": 37,
+  "pl": "— Nic nie mam — rzekła matka — ale gdybyś chciała, na koniec świata poszłabym za ciebie.",
+  "start": 431.92
+ },
+ {
+  "i": 38,
+  "pl": "— Co mi po tym, moja droga? — Nie mam tam interesu. Oddaj mi lepiej swoje czarne włosy. Ja ci dam za to moje siwe, więc tak wiele nie stracisz.",
+  "start": 438.23
+ },
+ {
+  "i": 39,
+  "pl": "— Tylko to? Ach, najchętniej! — I z radosnym pośpiechem oddała biedna matka swe czarne warkocze, a w zamian otrzymała siwe włosy starej kobiety.",
+  "start": 449.03
+ },
+ {
+  "i": 40,
+  "pl": "Następnie weszły razem do ogrodu śmierci, gdzie rosło mnóstwo krzewów różnorodnych, drzew, kwiatów polnych, wodnych, ogrodowych, silnych, wspaniałych, zdrowych i bladych, więdnących. Tu delikatne i wonne hiacynty pod szklanymi kloszami, tam czerwone piwonie; do łodyg lilii wodnych czepiały się raki,",
+  "start": 459.38
+ },
+ {
+  "i": 41,
+  "pl": "wysmukłe palmy wysoko wznosiły pyszne korony, dalej dęby, sosny i słabiuchne mietliczki, tymianek drobny; goździki i ciernie, grzyby, mchy i paprocie, mnogość i rozmaitość nieprzebrana.",
+  "start": 481.04
+ },
+ {
+  "i": 42,
+  "pl": "A najlichsza trawka miała imię swoje, każda była życiem człowieka, w każdej biło serce, dopóki żył człowiek, do którego należała. Były tu wielkie drzewa w maleńkich doniczkach, które rozsadzały siłą swych korzeni i były wątłe kwiatki w ziemi tłustej, mchem otulone, dzwonami szklanymi nakryte.",
+  "start": 495.34
+ },
+ {
+  "i": 43,
+  "pl": "Jedne rosły na lodzie, inne na spiekłej ziemi, inne czepiały się nagich skał.",
+  "start": 516.35
+ },
+ {
+  "i": 44,
+  "pl": "Matka szła pochylona, przykładając ucho do najmniejszej roślinki, nasłuchując długo, z trwogą ogromną; wreszcie wśród milionów, milionów serc poznała uderzenia serca najdroższej swej dzieciny.",
+  "start": 522.57
+ },
+ {
+  "i": 45,
+  "pl": "— To ono! — zawołała, osłaniając ręką drobny bławatek, który zwiesił główkę, pobladły i znużony.",
+  "start": 537.1
+ },
+ {
+  "i": 46,
+  "pl": "— Nie dotykaj kwiatka! — rzekła staruszka — stań tylko przy nim i czekaj, aż śmierć powróci ze świata. Nadbiegnie lada chwila. Wtedy nie pozwól jej wyrwać roślinki z ziemi, ale zagróź, że powyrywasz wszystkie inne kwiaty.",
+  "start": 544.28
+ },
+ {
+  "i": 47,
+  "pl": "Tego się będzie bała, gdyż jest odpowiedzialna przed Panem Bogiem za ich życie i nie wolno jej zniszczyć żadnego, dopóki nie otrzyma na to pozwolenia.",
+  "start": 559.28
+ },
+ {
+  "i": 48,
+  "pl": "Wtem przebiegł mroźny powiew po ogrodzie i niewidoma zgadła, że to śmierć powraca.",
+  "start": 567.91
+ },
+ {
+  "i": 49,
+  "pl": "— Skąd się tu wzięłaś? — spytała zdziwiona. — Jak mogłaś znaleźć drogę i przybyć tak prędko, prędzej ode mnie?",
+  "start": 574.69
+ },
+ {
+  "i": 50,
+  "pl": "— Jestem matką — odpowiedziała nieszczęśliwa.",
+  "start": 583.24
+ },
+ {
+  "i": 51,
+  "pl": "Śmierć wyciągnęła do bławatka długą kościstą rękę, lecz matka osłoniła go obu dłońmi, starając się nie dotknąć żadnego listeczka. Wtedy śmierć dmuchnęła chłodem na jej ręce i opadły bezwładnie, jak dwie skorupki lodowe.",
+  "start": 587.0
+ },
+ {
+  "i": 52,
+  "pl": "— Mnie nie zwyciężysz — rzekła.",
+  "start": 602.34
+ },
+ {
+  "i": 53,
+  "pl": "— Bóg cię zwyciężyć może.",
+  "start": 605.28
+ },
+ {
+  "i": 54,
+  "pl": "— Pełnię tylko Jego wolę. Jestem Bożym ogrodnikiem i pielęgnuję tutaj Jego kwiaty, dopóki każe; a potem przesadzam je stąd do piękniejszego, rajskiego ogrodu, w dalekim, nieznanym kraju. Nie mogę ci powiedzieć jednak, co się tam z nimi dzieje.",
+  "start": 607.68
+ },
+ {
+  "i": 55,
+  "pl": "— Oddaj mi dziecko moje! — zawołała matka. — Oddaj mi je natychmiast! — I z jękiem upadła i płakała głośno, boleśnie.",
+  "start": 624.35
+ },
+ {
+  "i": 56,
+  "pl": "Nagle podniosła się i pochwyciła dwa piękne kwiaty, które rosły blisko.",
+  "start": 634.45
+ },
+ {
+  "i": 57,
+  "pl": "— Oddaj mi dziecko moje! — powtórzyła — bo wyrwę i poniszczę... te rośliny! Zniszczę wszystkie kwiaty twoje, jeżeli mnie doprowadzisz do rozpaczy!",
+  "start": 639.37
+ },
+ {
+  "i": 58,
+  "pl": "— Nie dotykaj ich! — zawołała śmierć poważnie. — Tak nieszczęśliwa jesteś i tak cierpisz, a chcesz inne matki podobnie nieszczęśliwymi uczynić?",
+  "start": 649.18
+ },
+ {
+  "i": 59,
+  "pl": "— Inne matki — szepnęła z przestrachem kobieta i odsunęła się zaraz od kwiatów.",
+  "start": 659.08
+ },
+ {
+  "i": 60,
+  "pl": "— Masz tutaj swoje oczy — mówiła śmierć dalej — wyjęłam je z jeziora, nie wiedząc, że należą do ciebie. Weź je. Piękniejsze są teraz, niż były; weź je i spojrzyj w te studnię głęboką. Tam zobaczysz, coś chciała uczynić wbrew woli Bożej.",
+  "start": 665.54
+ },
+ {
+  "i": 61,
+  "pl": "W głębokiej studni widać było obraz życia ludzkiego: jeden jasny i szczęśliwy, błogosławiony przez Boga i ludzi, pełen radości cichej; drugi pełen nędzy, boleści i udręczenia.",
+  "start": 681.34
+ },
+ {
+  "i": 62,
+  "pl": "— Którego z kwiatów jest ten jasny obraz? — pytała matka. — Którego ten straszny?",
+  "start": 694.08
+ },
+ {
+  "i": 63,
+  "pl": "— Tego ci powiedzieć nie mogę. Wiedz jednak, że jeden z nich jest przyszłością twego dziecka.",
+  "start": 699.0
+ },
+ {
+  "i": 64,
+  "pl": "Wtedy nieszczęsna matka załamała ręce.",
+  "start": 705.29
+ },
+ {
+  "i": 65,
+  "pl": "— Który? — pytała. — O, powiedz mi, który! Ocal niewinne dziecię! Ja nie chcę, aby ono w życiu tak cierpiało! Zanieś je lepiej do raju, do Boga. Zapomnij o łzach moich, ocal moje dziecię!",
+  "start": 708.78
+ },
+ {
+  "i": 66,
+  "pl": "Śmierć patrzała na nią.",
+  "start": 722.52
+ },
+ {
+  "i": 67,
+  "pl": "— Więc czegóż chcesz? — szepnęła. — Czy mam ci oddać dziecię, czy zanieść je do kraju nieznanego, dalekiego?",
+  "start": 724.99
+ },
+ {
+  "i": 68,
+  "pl": "Wtedy matka upadła na kolana i modliła się płacząc, z wzniesionymi ku niebu rękoma:",
+  "start": 733.74
+ },
+ {
+  "i": 69,
+  "pl": "— Nie słuchaj mnie, o Boże! Ja nie wiem co dobre, ja nie wiem, czego pragnę. Niech się stanie wola Twoja!",
+  "start": 739.72
+ },
+ {
+  "i": 70,
+  "pl": "I uleciała śmierć z duszą dziecięcia w kraj daleki, nieznany...",
+  "start": 747.28
+ }
+];
+
+/* ===================================================================== */
+/* 2. STATE                                                             */
+/* ===================================================================== */
+const audio = document.getElementById("audio");
+const rowsEl = document.getElementById("rows");
+const outEl = document.getElementById("out");
+const nowEl = document.getElementById("tnow");
+const durEl = document.getElementById("tdur");
+const counterEl = document.getElementById("counter");
+const seekEl = document.getElementById("seek");
+const playBtn = document.getElementById("play");
+const toastEl = document.getElementById("toast");
+
+const stamps = SECTIONS.map((s) => (s.start == null ? null : Number(s.start)));
+const history = [];
+let cursor = 0;          // row that receives the next Space press
+let raf = 0;
+
+const fmt = (s, tenths) => {
+  if (!isFinite(s)) s = 0;
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return m + ":" + (tenths ? sec.toFixed(1).padStart(4, "0") : String(Math.floor(sec)).padStart(2, "0"));
+};
+const fmt2 = (s) => (s == null ? "—" : s.toFixed(2) + "s");
+const preview = (t, n = 46) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+const firstWords = (t, n = 6) => t.split(/\s+/).slice(0, n).join(" ");
+
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+}
+
+/* ===================================================================== */
+/* 3. RENDER                                                            */
+/* ===================================================================== */
+function render() {
+  rowsEl.textContent = "";
+  SECTIONS.forEach((s, i) => {
+    const li = document.createElement("li");
+    li.className = "row" + (i === cursor ? " active" : "") + (stamps[i] == null ? " empty" : "");
+    li.dataset.i = String(i);
+
+    const idx = document.createElement("span");
+    idx.className = "idx";
+    idx.textContent = String(i + 1);
+
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    txt.textContent = preview(s.pl);
+    txt.title = s.pl;
+
+    const val = document.createElement("span");
+    val.className = "val";
+    val.textContent = fmt2(stamps[i]);
+
+    const inp = document.createElement("input");
+    inp.className = "t";
+    inp.type = "number";
+    inp.step = "0.01";
+    inp.min = "0";
+    inp.value = stamps[i] == null ? "" : stamps[i].toFixed(2);
+    inp.setAttribute("aria-label", "start time for section " + (i + 1));
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("change", () => {
+      const v = parseFloat(inp.value);
+      pushHistory(i);
+      stamps[i] = isFinite(v) ? Math.max(0, v) : null;
+      render();
+      updateOutput();
+    });
+
+    const stamp = document.createElement("button");
+    stamp.type = "button";
+    stamp.className = "stamp";
+    stamp.textContent = "⏺";
+    stamp.title = "Stamp the playhead into this row";
+    stamp.addEventListener("click", (e) => { e.stopPropagation(); stampRow(i); });
+
+    li.append(idx, txt, val, inp, stamp);
+    li.addEventListener("click", () => { cursor = i; seekTo(stamps[i]); render(); });
+    rowsEl.appendChild(li);
+  });
+  counterEl.textContent = stamps.filter((v) => v != null).length;
+}
+
+function seekTo(t) {
+  if (t == null) return;
+  if (audio.readyState >= 1) audio.currentTime = Math.max(0, t);
+}
+
+/* ===================================================================== */
+/* 4. STAMPING                                                          */
+/* ===================================================================== */
+function pushHistory(i) {
+  history.push({ i, prev: stamps[i] });
+  if (history.length > 200) history.shift();
+}
+
+function stampRow(i) {
+  if (audio.readyState < 1) { toast("Audio not loaded"); return; }
+  pushHistory(i);
+  stamps[i] = Math.round(audio.currentTime * 100) / 100;
+  cursor = Math.min(SECTIONS.length - 1, i + 1);
+  render();
+  updateOutput();
+  const active = rowsEl.querySelector('li.row.active');
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+function undo() {
+  const last = history.pop();
+  if (!last) { toast("Nothing to undo"); return; }
+  stamps[last.i] = last.prev;
+  cursor = last.i;
+  render();
+  updateOutput();
+  toast("Undone row " + (last.i + 1));
+}
+
+/* ===================================================================== */
+/* 5. OUTPUT                                                            */
+/* ===================================================================== */
+function updateOutput() {
+  const width = String(SECTIONS.length - 1).length;
+  const lines = ["const AUDIO_TIMES = ["];
+  stamps.forEach((t, i) => {
+    const value = t == null ? "null" : t.toFixed(2);
+    lines.push(`  ${(value + ",").padEnd(8)} // [${String(i).padStart(width)}] "${firstWords(SECTIONS[i].pl)}…"`);
+  });
+  lines.push("];");
+  outEl.textContent = lines.join("\n");
+}
+
+/* ===================================================================== */
+/* 6. TRANSPORT                                                         */
+/* ===================================================================== */
+function refreshPlayLabel() {
+  playBtn.textContent = audio.paused ? "▶ Play" : "⏸ Pause";
+}
+
+function tick() {
+  if (audio.paused) return;
+  nowEl.textContent = fmt(audio.currentTime, true);
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    seekEl.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+playBtn.addEventListener("click", () => {
+  if (audio.paused) audio.play().catch(() => toast("Cannot play — load the MP3 first"));
+  else audio.pause();
+});
+audio.addEventListener("play", () => { refreshPlayLabel(); tick(); });
+audio.addEventListener("pause", () => { refreshPlayLabel(); cancelAnimationFrame(raf); nowEl.textContent = fmt(audio.currentTime, true); });
+audio.addEventListener("ended", refreshPlayLabel);
+
+audio.addEventListener("loadedmetadata", () => { durEl.textContent = fmt(audio.duration); });
+
+seekEl.addEventListener("input", () => {
+  if (!isFinite(audio.duration)) return;
+  audio.currentTime = (Number(seekEl.value) / 1000) * audio.duration;
+  nowEl.textContent = fmt(audio.currentTime, true);
+});
+
+document.getElementById("file").addEventListener("change", (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (f) { audio.src = URL.createObjectURL(f); audio.load(); toast("Loaded " + f.name); }
+});
+
+document.getElementById("undo").addEventListener("click", undo);
+document.getElementById("markNext").addEventListener("click", () => stampRow(cursor));
+document.getElementById("clear").addEventListener("click", () => {
+  if (!confirm("Clear every timestamp?")) return;
+  stamps.forEach((_, i) => (stamps[i] = null));
+  history.length = 0;
+  cursor = 0;
+  render();
+  updateOutput();
+});
+
+document.getElementById("copy").addEventListener("click", async () => {
+  const text = outEl.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied AUDIO_TIMES");
+  } catch (e) {
+    // file:// fallback
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); toast("Copied AUDIO_TIMES"); }
+    catch (e2) { toast("Select the array and copy manually"); }
+    ta.remove();
+  }
+});
+
+document.getElementById("download").addEventListener("click", () => {
+  const blob = new Blob([outEl.textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "audio-times.js";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+/* --- theme ------------------------------------------------------------ */
+const themeBtn = document.getElementById("theme");
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  themeBtn.textContent = t === "dark" ? "☀️" : "🌙";
+  localStorage.setItem("helper.theme", t);
+}
+themeBtn.addEventListener("click", () =>
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+/* --- keyboard --------------------------------------------------------- */
+document.addEventListener("keydown", (ev) => {
+  const tag = (ev.target.tagName || "").toLowerCase();
+  if (tag === "input" && ev.target.type !== "range") return;
+  if (tag === "select" || tag === "textarea") return;
+
+  if (ev.code === "Space") {
+    ev.preventDefault();                 // never scroll the page
+    if (audio.paused) { playBtn.click(); return; }
+    stampRow(cursor);                    // playing -> tap on every boundary
+  } else if (ev.key === "Backspace") {
+    ev.preventDefault();
+    undo();
+  } else if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    cursor = Math.min(SECTIONS.length - 1, cursor + 1);
+    render();
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    cursor = Math.max(0, cursor - 1);
+    render();
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    seekTo(stamps[cursor]);
+    audio.play().catch(() => {});
+  } else if (ev.key === "p" || ev.key === "P") {
+    ev.preventDefault();
+    playBtn.click();
+  }
+});
+
+/* --- boot ------------------------------------------------------------- */
+applyTheme(localStorage.getItem("helper.theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+render();
+updateOutput();
+refreshPlayLabel();
+</script>
+</body>
+</html>

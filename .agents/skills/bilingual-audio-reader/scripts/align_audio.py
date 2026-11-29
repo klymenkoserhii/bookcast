@@ -18,6 +18,9 @@ Usage
     python align_audio.py chapter-01.md chapter-01.mp3
     python align_audio.py chapter-01.md chapter-01.mp3 --model large-v3 --min-dur 0.8
     python align_audio.py chapter-01.md chapter-01.mp3 --lead 0.15 --json-out custom.json
+    python align_audio.py --transcribe-only recording.mp3        # no markdown yet:
+        writes recording.asr.json (words + segments) and recording.asr.txt (timestamped
+        raw transcript). The sidecar is reusable later via --reuse-asr.
 
 Dependencies
 ------------
@@ -524,6 +527,57 @@ def times_from_alignment(units: Sequence[Dict[str, str]],
 # --------------------------------------------------------------------------------------
 
 
+def transcribe_only(args) -> int:
+    """Transcribe an MP3 without a markdown: dump the ASR sidecar + raw transcript.
+
+    The sidecar is the same shape the normal path writes (minus `units`), so it can be
+    reused later with --reuse-asr once the chapter markdown exists.
+    """
+    mp3: Path = args.transcribe_only
+    if not mp3.exists():
+        raise SystemExit(f"no such file: {mp3}")
+
+    words, segments, duration = transcribe(
+        mp3, args.model, args.device, args.compute_type, args.language)
+    words = [w for w in words if w["norm"]]
+
+    try:
+        import av
+        with av.open(str(mp3)) as container:
+            duration = max(duration, float(container.duration or 0) / 1_000_000)
+    except Exception:
+        pass
+    duration = round(duration or (words[-1]["end"] if words else 0.0), 3)
+
+    low = [w for w in words if w["prob"] < LOW_CONFIDENCE]
+    print(f"[asr] {len(words)} words, {duration:.1f}s audio; "
+          f"{len(low)} word(s) below prob {LOW_CONFIDENCE}", file=sys.stderr)
+    if segments:
+        covered = sum(seg["end"] - seg["start"] for seg in segments)
+        print(f"[asr] {len(segments)} segment(s), {covered:.0f}s speech "
+              f"({covered / duration * 100:.0f}% of the file)" if duration else "",
+              file=sys.stderr)
+
+    json_path = args.json_out or mp3.with_suffix(".asr.json")
+    json_path.write_text(json.dumps({
+        "source_audio": mp3.name,
+        "model": args.model,
+        "language": args.language,
+        "duration": duration,
+        "word_count": len(words),
+        "words": words,
+        "segments": segments,
+    }, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"[out] wrote {json_path}", file=sys.stderr)
+
+    txt_path = mp3.with_suffix(".asr.txt")
+    txt_path.write_text(
+        "".join(f"[{s['start']:8.1f}-{s['end']:8.1f}] {s['text']}\n" for s in segments),
+        encoding="utf-8")
+    print(f"[out] wrote {txt_path}", file=sys.stderr)
+    return 0
+
+
 def preview(text: str, limit: int = 42) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -560,8 +614,8 @@ def format_js(times: Sequence[Optional[float]], units: Sequence[Dict[str, str]],
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Auto-align PL sections to a Polish MP3 recording.")
-    ap.add_argument("markdown", type=Path, help="bilingual chapter .md")
-    ap.add_argument("mp3", type=Path, help="continuous Polish recording")
+    ap.add_argument("markdown", type=Path, nargs="?", default=None, help="bilingual chapter .md")
+    ap.add_argument("mp3", type=Path, nargs="?", default=None, help="continuous Polish recording")
     ap.add_argument("--model", default=DEFAULT_MODEL,
                     help=f"faster-whisper model (default {DEFAULT_MODEL}; 'large-v3' = best quality)")
     ap.add_argument("--device", default="cpu", help="cpu | cuda | auto")
@@ -576,7 +630,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--fill-gaps", type=float, default=0.0, metavar="SECONDS",
                     help="re-transcribe stretches with no ASR words longer than this, "
                          "without VAD, to recover whispered speech (0 = off)")
+    ap.add_argument("--transcribe-only", type=Path, default=None, metavar="MP3",
+                    help="ignore the markdown and only transcribe this MP3: write "
+                         "<mp3>.asr.json and <mp3>.asr.txt, then exit")
     args = ap.parse_args(argv)
+
+    if args.transcribe_only:
+        return transcribe_only(args)
+    if args.markdown is None or args.mp3 is None:
+        ap.error("markdown and mp3 are required unless --transcribe-only MP3 is given")
 
     units, breaks = parse_markdown(args.markdown)
     print(f"[md]  {len(units)} units, {breaks} paragraph breaks", file=sys.stderr)
