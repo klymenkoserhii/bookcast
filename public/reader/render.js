@@ -136,6 +136,8 @@ function render() {
     });
     card.addEventListener("dblclick", (ev) => {
       if (ev.target.closest("button, input, select, a, label")) return;
+      if (ev.target.closest(".pl") && !window.getSelection()?.isCollapsed
+          && card.querySelector(".dictionary-add:not([hidden])")) return;
       toggleSection(i);
     });
 
@@ -150,4 +152,3 @@ function render() {
   statsEl.textContent =
     `${CHAPTER.length} units · ${timed} timed sections · audio: ${AUDIO_URL}`;
 }
-

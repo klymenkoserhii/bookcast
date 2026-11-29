@@ -1,0 +1,2488 @@
+<!doctype html>
+<!--
+  ==========================================================================
+  timestamp-helper.html — manual boundary stamping (standalone)
+  ··········································································
+  Use this when align_audio.py got a boundary wrong, or to build timestamps
+  by ear for a chapter you have not run ASR on.
+
+  HOW IT WORKS
+  1. Open this file next to ../../public/scena-teatralna-trojki/audio/chapter-01.webm (or use "Load MP3…").
+  2. Press  ▶ Play  (or the P key).
+  3. At the exact moment each Polish section STARTS, press  SPACE.
+     The stamp lands on the highlighted row and the cursor moves to the
+     next row automatically — so you just follow the recording and tap.
+  4. SPACE again = play/pause.  BACKSPACE = undo last stamp.  ↑/↓ = move row.
+  5. Copy the generated `const AUDIO_TIMES = [...]` block into
+     chapter-01.html (section 2), replacing the old array. That is all.
+
+  Rows are pre-filled with the current AUDIO_TIMES, so you only need to
+  correct the ones that are off. Times are in seconds, editable by hand.
+  ==========================================================================
+-->
+<html lang="pl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scena Teatralna Trójki · Uprzejmie napadam — timestamp helper</title>
+<style>
+  :root {
+    --bg:#fbfaf7; --surface:#fff; --ink:#15140f; --ink-soft:#3d3a33; --muted:#7c766c;
+    --line:#e5e0d6; --line-strong:#d3ccbe; --accent:#2c6e4f; --accent-soft:#e6f1ea;
+    --accent-ink:#fff; --warn:#b4541f; --warn-soft:#fdf0ea; --shadow:0 1px 2px rgba(24,20,10,.05),0 6px 18px rgba(24,20,10,.04);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --serif: "Iowan Old Style", Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  html[data-theme="dark"] {
+    --bg:#12120f; --surface:#1b1a16; --ink:#f2efe6; --ink-soft:#d6d1c4; --muted:#9a9486;
+    --line:#2b2924; --line-strong:#3b3831; --accent:#7fc9a2; --accent-soft:#1e2b23;
+    --accent-ink:#10231a; --warn:#e0a07c; --warn-soft:#2a1a14;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.28);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;font-size:15px}
+
+  header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 90%,transparent);
+         backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .hrow{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+  h1{font-family:var(--serif);font-size:1rem;margin:0;flex:1 1 220px;font-weight:600}
+  h1 small{display:block;font-family:var(--sans);font-size:.7rem;color:var(--muted);font-weight:400}
+
+  .transport{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  button{font:inherit;font-size:.8rem;padding:6px 11px;border-radius:999px;border:1px solid var(--line);
+         background:var(--surface);color:var(--ink-soft);cursor:pointer;white-space:nowrap}
+  button:hover{border-color:var(--line-strong)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  button.ghost{background:transparent}
+  button.danger{color:var(--warn);border-color:var(--line)}
+  .time{font-family:var(--mono);font-size:1.5rem;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .time small{font-size:.75rem;color:var(--muted);letter-spacing:0}
+
+  main{max-width:1080px;margin:0 auto;padding:14px 16px 120px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .panel h2{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+            margin:0;padding:12px 14px 8px;font-weight:600}
+
+  .seek{width:100%;accent-color:var(--accent);margin:0;padding:0 14px 10px;cursor:pointer}
+  .bar{padding:0 14px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  ol.rows{list-style:none;margin:0;padding:0 6px 10px;max-height:62vh;overflow:auto}
+  li.row{display:flex;gap:10px;align-items:center;padding:7px 8px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  li.row:hover{background:color-mix(in srgb,var(--accent-soft) 55%,transparent)}
+  li.row.active{border-color:var(--accent);background:var(--accent-soft)}
+  li.row.empty .val{color:var(--warn)}
+  .idx{font-family:var(--mono);font-size:.7rem;color:var(--muted);width:26px;flex:none;text-align:right}
+  .txt{flex:1;min-width:0;font-size:.82rem;color:var(--ink-soft);
+       white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .val{font-family:var(--mono);font-size:.78rem;width:62px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
+  input.t{font-family:var(--mono);font-size:.76rem;width:72px;flex:none;text-align:right;
+          padding:3px 5px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+  .stamp{font-size:.7rem;padding:2px 7px;flex:none}
+
+  pre#out{margin:0;padding:10px 12px 14px;font-family:var(--mono);font-size:.68rem;line-height:1.5;
+          max-height:44vh;overflow:auto;white-space:pre;color:var(--ink-soft);
+          border-top:1px solid var(--line);background:var(--bg);border-radius:0 0 14px 14px}
+  .hint{font-size:.75rem;color:var(--muted);margin:0;padding:0 14px 12px}
+  kbd{font-family:var(--mono);font-size:.7rem;padding:1px 5px;border:1px solid var(--line-strong);
+      border-radius:5px;background:var(--bg-soft,#f4f1ea)}
+  .flash{animation:flash .45s ease}
+  @keyframes flash{0%{background:var(--accent-soft)}100%{background:transparent}}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;background:var(--ink);color:var(--bg);
+         padding:8px 14px;border-radius:999px;font-size:.8rem;opacity:0;pointer-events:none;transition:opacity .25s}
+  .toast.show{opacity:.94}
+  .file{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;color:var(--muted)}
+  .file input{font-size:.72rem;max-width:180px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hrow">
+    <h1>Timestamp helper<small>Scena Teatralna Trójki · Uprzejmie napadam · tap <kbd>Space</kbd> at every PL section start</small></h1>
+    <div class="transport">
+      <button id="play" class="primary" type="button">▶ Play</button>
+      <span class="time"><span id="tnow">0:00.0</span> <small>/ <span id="tdur">0:00</span></small></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Sections — <span id="counter">0</span> stamped</h2>
+    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+    <div class="bar">
+      <button id="undo" class="ghost" type="button" title="Backspace">↩ Undo</button>
+      <button id="markNext" type="button" title="Space">⟵ Stamp here</button>
+      <button id="clear" class="ghost danger" type="button">Clear all</button>
+      <label class="file">MP3 <input id="file" type="file" accept="audio/*"></label>
+    </div>
+    <ol class="rows" id="rows"></ol>
+  </section>
+
+  <section class="panel">
+    <h2>Generated array</h2>
+    <p class="hint">
+      <kbd>Space</kbd> stamp · <kbd>P</kbd> play/pause · <kbd>↑↓</kbd> row ·
+      <kbd>Enter</kbd> seek to row · <kbd>Backspace</kbd> undo
+    </p>
+    <div class="bar">
+      <button id="copy" class="primary" type="button">Copy</button>
+      <button id="download" type="button">Download .js</button>
+      <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">🌙</button>
+    </div>
+    <pre id="out"></pre>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<audio id="audio" src="../../public/scena-teatralna-trojki/audio/chapter-01.webm" preload="metadata"></audio>
+
+<script>
+"use strict";
+
+/* ===================================================================== */
+/* 1. DATA — sections from the same Markdown (start = current values)    */
+/* ===================================================================== */
+const SECTIONS = [
+ {
+  "i": 0,
+  "pl": "Teatr Polskiego Radia. Magdalena Drab. Uprzejmie napadam. Reżyseria: Julia Mark.",
+  "start": 6.71
+ },
+ {
+  "i": 1,
+  "pl": "Cześć. Halo, jesteś tam? To ja. Nie, nic się nie stało. Dzwonię, bo umawiałeś się ze mną, że do końca tygodnia, no wiesz, no prześlesz mi jakieś pieniądze na małego. Zrozumiem, ja nie mam już pomysłów. Znaczy nie mogę ciągle pożyczać od mojej mamy. Halo, halo, halo, no weź odbierz, no, halo.",
+  "start": 25.89
+ },
+ {
+  "i": 2,
+  "pl": "Idę, dobra, idę. Już tu jestem. No cześć.",
+  "start": 60.27
+ },
+ {
+  "i": 3,
+  "pl": "Nie mogłam znaleźć twojego smoczka i musiałam zadzwonić do świętego Mikołaja z prośbą o nowy, no. Tylko niestety Mikołaj jest zajęty i nie może teraz ze mną rozmawiać, no. Musisz zasnąć, żeby wyzdrowieć. I jak wyzdrowiejesz, ja obiecuję, to pójdziemy do parku albo na sanki.",
+  "start": 71.06
+ },
+ {
+  "i": 4,
+  "pl": "No proszę cię, po prostu, po prostu zamknij oczka.",
+  "start": 92.0
+ },
+ {
+  "i": 5,
+  "pl": "Nie, nie, zamknij, zamknij. Ja obiecuję, że to zadziała. Boże, nie mam już siły.",
+  "start": 97.48
+ },
+ {
+  "i": 6,
+  "pl": "Słodki gówniożu, śpij wreszcie. Bo jak nie, to przyjdą beboki i baba jaga. I wszystkie potwory ściągną tu grupowo i będą pytać, dlaczego nie śpisz. A Bozia to się tak wścieknie, że z niebieskiej zrobi się bordowa. Jezusek zupełnie nie będzie chciał z tobą gadać.",
+  "start": 105.74
+ },
+ {
+  "i": 7,
+  "pl": "Zapłacze się, a ja wyjdę z siebie i tu padnę trupem. Zostaniesz sierotą.",
+  "start": 127.42
+ },
+ {
+  "i": 8,
+  "pl": "Żartowałam. Żartowałam, nie płacz. Dobra, mama przesadziła, przepraszam, dobra, to tylko żarty. No naprawdę, kocham cię, myszczko, kocham cię, nie płacz, no. Śpij, proszę cię, płakam cię już, śpina.",
+  "start": 136.59
+ },
+ {
+  "i": 9,
+  "pl": "Tak, tak śpimy. Tak, kochanie. Tak.",
+  "start": 148.66
+ },
+ {
+  "i": 10,
+  "pl": "Proszę się nie ruszać i nie krzyczeć.",
+  "start": 191.73
+ },
+ {
+  "i": 11,
+  "pl": "A przepraszam, kim pan jest?",
+  "start": 196.06
+ },
+ {
+  "i": 12,
+  "pl": "Zanim cokolwiek pani zrobi, chcę, żeby pani wiedziała, że mam czarny pas.",
+  "start": 198.22
+ },
+ {
+  "i": 13,
+  "pl": "Przepraszam, co?",
+  "start": 204.42
+ },
+ {
+  "i": 14,
+  "pl": "Nie fizycznie ze sobą.",
+  "start": 205.32
+ },
+ {
+  "i": 15,
+  "pl": "A jak pan...",
+  "start": 207.4
+ },
+ {
+  "i": 16,
+  "pl": "Pas karate.",
+  "start": 208.7
+ },
+ {
+  "i": 17,
+  "pl": "Może pani nie wie, ale to najwyższy z możliwych poziomów, który osiąga się ciężką pracą, oddaniem i nieustającym dążeniem do doskonałości.",
+  "start": 210.69
+ },
+ {
+  "i": 18,
+  "pl": "A o czym pan tak w ogóle mówi?",
+  "start": 221.13
+ },
+ {
+  "i": 19,
+  "pl": "O Karate Kyokushin.",
+  "start": 223.43
+ },
+ {
+  "i": 20,
+  "pl": "A proszę stąd natychmiast wyjść.",
+  "start": 230.78
+ },
+ {
+  "i": 21,
+  "pl": "Ale ja nie żartuję.",
+  "start": 232.38
+ },
+ {
+  "i": 22,
+  "pl": "Ale ja też nie, proszę wyjść.",
+  "start": 233.18
+ },
+ {
+  "i": 23,
+  "pl": "Pani nie rozumie.",
+  "start": 234.34
+ },
+ {
+  "i": 24,
+  "pl": "Karate ma wielowiekową tradycję.",
+  "start": 235.92
+ },
+ {
+  "i": 25,
+  "pl": "Okej, ale nie ma pan prawa...",
+  "start": 239.03
+ },
+ {
+  "i": 26,
+  "pl": "To jak licencja na zabijanie, jestem naprawdę groźnym człowiekiem. Proszę to wziąć pod uwagę, zanim wykona pani jakiś nierozsądny ruch.",
+  "start": 240.51
+ },
+ {
+  "i": 27,
+  "pl": "Ostrzegam, będę krzyczeć.",
+  "start": 251.61
+ },
+ {
+  "i": 28,
+  "pl": "Ale moment, bo ja do pani grzecznie, a pani chce mi robić awantury.",
+  "start": 253.07
+ },
+ {
+  "i": 29,
+  "pl": "Ale pan mi się włamuje nocą, to...",
+  "start": 256.19
+ },
+ {
+  "i": 30,
+  "pl": "No tak, no to prawda, no, ale ma pani prawo być trochę zła.",
+  "start": 257.47
+ },
+ {
+  "i": 31,
+  "pl": "No przecież panu…",
+  "start": 261.59
+ },
+ {
+  "i": 32,
+  "pl": "Ale niech pani tego nie rozdmuchuje. Zaraz stąd wyjdę, okej? Obiecuję, że to nie potrwa długo i nie ma potrzeby, żeby taka błahostka doprowadziła do tego, żeby komuś stała się krzywda.",
+  "start": 262.19
+ },
+ {
+  "i": 33,
+  "pl": "Czego pan chce?",
+  "start": 272.68
+ },
+ {
+  "i": 34,
+  "pl": "Zabrać parę rzeczy.",
+  "start": 274.74
+ },
+ {
+  "i": 35,
+  "pl": "W sensie ukraść.",
+  "start": 276.28
+ },
+ {
+  "i": 36,
+  "pl": "No tak, tak.",
+  "start": 277.52
+ },
+ {
+  "i": 37,
+  "pl": "A nie mógł pan pójść do kogoś, kto coś ma?",
+  "start": 278.8
+ },
+ {
+  "i": 38,
+  "pl": "Ale proszę nie odwracać mojej uwagi i mnie nie zagadywać. Proszę w ciszy zaczekać, aż wykonam swoją pracę. Chwilowo będę musiał panią związać.",
+  "start": 281.3
+ },
+ {
+  "i": 39,
+  "pl": "Słucham?",
+  "start": 295.56
+ },
+ {
+  "i": 40,
+  "pl": "Tak będzie lepiej.",
+  "start": 296.72
+ },
+ {
+  "i": 41,
+  "pl": "Ale to tylko na chwilę. Ale przecież ja nie stawiam oporu.",
+  "start": 298.12
+ },
+ {
+  "i": 42,
+  "pl": "No i niech tak zostanie.",
+  "start": 300.74
+ },
+ {
+  "i": 43,
+  "pl": "Nie no, jestem nieubrana, to jest upokarzające.",
+  "start": 302.24
+ },
+ {
+  "i": 44,
+  "pl": "Ja wiele widziałem i naprawdę mam do pani częściowej na gości w pełni profesjonalne podejście.",
+  "start": 305.81
+ },
+ {
+  "i": 45,
+  "pl": "Nie no, proszę, niech mi się pan pozwoli, chociaż tak. Proszę chociaż pozwolić mi narzucić na siebie szlafrok.",
+  "start": 311.29
+ },
+ {
+  "i": 46,
+  "pl": "Wolałbym nie.",
+  "start": 318.05
+ },
+ {
+  "i": 47,
+  "pl": "A ja wolałabym tak.",
+  "start": 319.11
+ },
+ {
+  "i": 48,
+  "pl": "A ja nie.",
+  "start": 320.23
+ },
+ {
+  "i": 49,
+  "pl": "Dlaczego to ja mam ciągle iść na ustępstwa?",
+  "start": 320.95
+ },
+ {
+  "i": 50,
+  "pl": "Bo to ja mam czarny pas.",
+  "start": 323.25
+ },
+ {
+  "i": 51,
+  "pl": "Prosił pan, żebym nie krzyczała. I spełniłam prośbę. Teraz ja proszę pana o szlafrok. No co to panu szkodzi? A gdzie ten szlafrok?",
+  "start": 324.79
+ },
+ {
+  "i": 52,
+  "pl": "Tu na drzwiach. Od łazienki.",
+  "start": 342.82
+ },
+ {
+  "i": 53,
+  "pl": "No dobrze, ale proszę iść po niego powoli bez żadnych gwałtownych ruchów.",
+  "start": 345.79
+ },
+ {
+  "i": 54,
+  "pl": "Dobrze.",
+  "start": 352.47
+ },
+ {
+  "i": 55,
+  "pl": "Wolniej.",
+  "start": 353.69
+ },
+ {
+  "i": 56,
+  "pl": "To co, mam się skradać?",
+  "start": 354.51
+ },
+ {
+  "i": 57,
+  "pl": "Nie no, po prostu proszę iść powoli. Z uniesionymi rękami.",
+  "start": 356.35
+ },
+ {
+  "i": 58,
+  "pl": "Jak na filmach, wie pani?",
+  "start": 361.73
+ },
+ {
+  "i": 59,
+  "pl": "No właściwie to nie wiem.",
+  "start": 363.51
+ },
+ {
+  "i": 60,
+  "pl": "No na pewno pani coś oglądała, coś takiego kryminalnego. Ręce do góry albo ręce na głowę, tak krzyczy policjant.",
+  "start": 364.61
+ },
+ {
+  "i": 61,
+  "pl": "A, czyli teraz pan się identyfikuje z policjantem?",
+  "start": 371.31
+ },
+ {
+  "i": 62,
+  "pl": "No nieważne.",
+  "start": 374.41
+ },
+ {
+  "i": 63,
+  "pl": "No mogę się ubrać?",
+  "start": 389.06
+ },
+ {
+  "i": 64,
+  "pl": "Chwila, najpierw przeszukanie. Teraz.",
+  "start": 390.1
+ },
+ {
+  "i": 65,
+  "pl": "Co, co, co, co, co to jest?",
+  "start": 395.83
+ },
+ {
+  "i": 66,
+  "pl": "Nie wiem.",
+  "start": 397.85
+ },
+ {
+  "i": 67,
+  "pl": "Smoczek?",
+  "start": 400.72
+ },
+ {
+  "i": 68,
+  "pl": "Od dwóch dni nie mogłam go znaleźć, bardzo dziękuję.",
+  "start": 404.48
+ },
+ {
+  "i": 69,
+  "pl": "Ale po, po co pani smoczek?",
+  "start": 406.96
+ },
+ {
+  "i": 70,
+  "pl": "No, a tak, lubię sobie go possać dla relaksu. Pomaga mi zasnąć, a pan też powinien spróbować, byłby pan mniej spięty.",
+  "start": 408.8
+ },
+ {
+  "i": 71,
+  "pl": "Ale co, pani żartuje?",
+  "start": 420.55
+ },
+ {
+  "i": 72,
+  "pl": "Tak jakby.",
+  "start": 421.55
+ },
+ {
+  "i": 73,
+  "pl": "Czy w mieszkaniu jest ktoś jeszcze?",
+  "start": 422.87
+ },
+ {
+  "i": 74,
+  "pl": "Tak.",
+  "start": 424.85
+ },
+ {
+  "i": 75,
+  "pl": "Dlaczego mi pani nie powiedziała?",
+  "start": 425.67
+ },
+ {
+  "i": 76,
+  "pl": "No bo pan nie pytał.",
+  "start": 427.87
+ },
+ {
+  "i": 77,
+  "pl": "Ale bez kombinowania, czy jest jeszcze coś, o czym powinienem wiedzieć?",
+  "start": 428.93
+ },
+ {
+  "i": 78,
+  "pl": "A co potrzebuje pan wiedzieć?",
+  "start": 433.71
+ },
+ {
+  "i": 79,
+  "pl": "Ile osób znajduje się w mieszkaniu?",
+  "start": 436.03
+ },
+ {
+  "i": 80,
+  "pl": "Dwie. Ja i mój syn.",
+  "start": 438.01
+ },
+ {
+  "i": 81,
+  "pl": "Na pewno?",
+  "start": 440.59
+ },
+ {
+  "i": 82,
+  "pl": "Proszę pana, ja jestem samotną matką. W tym stwierdzeniu zawiera się wszystko. Mój syn jest zawsze przy mnie, a ja przy nim, a wokół nas pustka.",
+  "start": 441.98
+ },
+ {
+  "i": 83,
+  "pl": "Będę go musiał związać.",
+  "start": 455.78
+ },
+ {
+  "i": 84,
+  "pl": "Chyba pan żartuje, nie ma mowy.",
+  "start": 457.12
+ },
+ {
+  "i": 85,
+  "pl": "Nie ma wyboru.",
+  "start": 458.38
+ },
+ {
+  "i": 86,
+  "pl": "Ale jest.",
+  "start": 459.3
+ },
+ {
+  "i": 87,
+  "pl": "No, proszę działać racjonalnie, no.",
+  "start": 460.32
+ },
+ {
+  "i": 88,
+  "pl": "Dziecko obudzone w środku nocy drze się w niebogłosy.",
+  "start": 464.36
+ },
+ {
+  "i": 89,
+  "pl": "Po co to panu, co?",
+  "start": 467.58
+ },
+ {
+  "i": 90,
+  "pl": "Nie mogę ryzykować.",
+  "start": 469.18
+ },
+ {
+  "i": 91,
+  "pl": "Ale teraz pan to robi. Znaczy, ja rozumiem, że pan jest złodziejem. Ale niech pan będzie też człowiekiem.",
+  "start": 471.29
+ },
+ {
+  "i": 92,
+  "pl": "Proszę nie uderzać w takie tony. Proszę mnie nie próbować rozczulić. Jestem zbirem.",
+  "start": 478.98
+ },
+ {
+  "i": 93,
+  "pl": "Ale ja nie próbuję pana rozczulić.",
+  "start": 486.02
+ },
+ {
+  "i": 94,
+  "pl": "Emocjonalnie mnie pani próbuje formować teraz.",
+  "start": 487.62
+ },
+ {
+  "i": 95,
+  "pl": "Ale nie, że skąd... Ale niech mi pani nie wmawia. Ja widzę, co się tu dzieje.",
+  "start": 490.46
+ },
+ {
+  "i": 96,
+  "pl": "Ale ja chciałem pani przypomnieć. Że ja jestem twardy. Nie w tego dmucha, i nie ze mną takie.",
+  "start": 495.48
+ },
+ {
+  "i": 97,
+  "pl": "Oczywiście.",
+  "start": 502.06
+ },
+ {
+  "i": 98,
+  "pl": "Czarny pas.",
+  "start": 503.78
+ },
+ {
+  "i": 99,
+  "pl": "Tak. Pamiętam.",
+  "start": 504.68
+ },
+ {
+  "i": 100,
+  "pl": "Ale ja bardzo, bardzo pana proszę. Niech pan nie budzi mojego synka. Jest chory. Zasypiał dwie godziny. Nie mogłam znaleźć smoczka. Nie mogłam kupić mu lekarstw. Bardzo pana proszę, no.",
+  "start": 505.7
+ },
+ {
+  "i": 101,
+  "pl": "Przecież możemy tak załatwić to po cichu. Pan weźmie wszystko, co mi tutaj zostało. I jestem pewna, że taki profesjonalny złodziej z tyloma pasami i pagonami zobaczy jakąś wartość w tej kupie łachów, niedopranych pieluch i resztek kaszki.",
+  "start": 518.44
+ },
+ {
+  "i": 102,
+  "pl": "Naprawdę nie musimy mieszać w to dziecka.",
+  "start": 535.85
+ },
+ {
+  "i": 103,
+  "pl": "Syn jest mały?",
+  "start": 538.55
+ },
+ {
+  "i": 104,
+  "pl": "Tak.",
+  "start": 539.85
+ },
+ {
+  "i": 105,
+  "pl": "Niemowlę?",
+  "start": 540.83
+ },
+ {
+  "i": 106,
+  "pl": "Nie, no nie aż tak mały.",
+  "start": 541.57
+ },
+ {
+  "i": 107,
+  "pl": "Ale używa smoczka.",
+  "start": 542.69
+ },
+ {
+  "i": 108,
+  "pl": "Pracujemy nad tym.",
+  "start": 544.31
+ },
+ {
+  "i": 109,
+  "pl": "No, dwie godziny usypiania współczuję. Najdłużej bujałem córkę półtorej godziny, koszmar.",
+  "start": 545.51
+ },
+ {
+  "i": 110,
+  "pl": "Też ma pan dziecko?",
+  "start": 553.28
+ },
+ {
+  "i": 111,
+  "pl": "Dwójkę.",
+  "start": 554.52
+ },
+ {
+  "i": 112,
+  "pl": "Gratuluję. No, dziękuję.",
+  "start": 555.68
+ },
+ {
+  "i": 113,
+  "pl": "No dobrze, nie będę go budził, ale jeśli wstanie i zacznie krzyczeć, będę go musiał związać i zakneblować, dobrze?",
+  "start": 557.96
+ },
+ {
+  "i": 114,
+  "pl": "Dobrze.",
+  "start": 565.84
+ },
+ {
+  "i": 115,
+  "pl": "I ani słowa więcej, a teraz zwiążę panią.",
+  "start": 566.74
+ },
+ {
+  "i": 116,
+  "pl": "Dobrze, dziękuję.",
+  "start": 569.62
+ },
+ {
+  "i": 117,
+  "pl": "Nie ma sprawy. Będę wiązał delikatnie. Pewnie, ale delikatnie.",
+  "start": 570.98
+ },
+ {
+  "i": 118,
+  "pl": "Super.",
+  "start": 575.72
+ },
+ {
+  "i": 119,
+  "pl": "Dobra, to może ustalmy jakieś wygodne miejsce do siedzenia w bezruchu, nie wiem. Jest tu wersalka?",
+  "start": 576.9
+ },
+ {
+  "i": 120,
+  "pl": "Wolałabym bliżej pokoju dziecka.",
+  "start": 584.5
+ },
+ {
+  "i": 121,
+  "pl": "No dobrze, może podsunę poduszeczki, dobrze?",
+  "start": 587.04
+ },
+ {
+  "i": 122,
+  "pl": "Rady, dzięki.",
+  "start": 589.7
+ },
+ {
+  "i": 123,
+  "pl": "Wiem, bo liny się zawsze trochę wrzynają, wie pani. Znaczy nie wiem, ale z pewnością zaraz się przekonam.",
+  "start": 591.22
+ },
+ {
+  "i": 124,
+  "pl": "Będę się starał.",
+  "start": 599.92
+ },
+ {
+  "i": 125,
+  "pl": "No nie gwarantuję.",
+  "start": 614.3
+ },
+ {
+  "i": 126,
+  "pl": "Nie, nie, ale nic nie szkodzi.",
+  "start": 615.64
+ },
+ {
+  "i": 127,
+  "pl": "Naprawdę jestem wdzięczna, że tak szarmancko mnie pan okrada.",
+  "start": 616.98
+ },
+ {
+  "i": 128,
+  "pl": "A pani to jest dosyć uszczypliwa.",
+  "start": 621.58
+ },
+ {
+  "i": 129,
+  "pl": "Jezus, dlaczego wszyscy dzisiaj mi to zarzucają?",
+  "start": 623.78
+ },
+ {
+  "i": 130,
+  "pl": "Wcale nie jestem uszczypliwa, tylko trochę głodna, zmarznięta i napadnięta.",
+  "start": 626.36
+ },
+ {
+  "i": 131,
+  "pl": "I pewnie wykształcona.",
+  "start": 630.48
+ },
+ {
+  "i": 132,
+  "pl": "A, proszę pana, to teraz bez znaczenia.",
+  "start": 631.74
+ },
+ {
+  "i": 133,
+  "pl": "Nie no, dlaczego? Wykształcenie to jest inwestycja.",
+  "start": 633.58
+ },
+ {
+  "i": 134,
+  "pl": "Ale pewnie zwraca się wolniej niż czarny pas.",
+  "start": 636.76
+ },
+ {
+  "i": 135,
+  "pl": "Coś w tym jest.",
+  "start": 640.97
+ },
+ {
+  "i": 136,
+  "pl": "W każdym razie, mogłaby mi pani okazywać trochę mniej wyższości, a ja też mam po prostu normalną pracę, wie pani.",
+  "start": 641.87
+ },
+ {
+  "i": 137,
+  "pl": "O! I co? Nie spełnił się pan?",
+  "start": 649.57
+ },
+ {
+  "i": 138,
+  "pl": "Nie, dlaczego? Jest w porządku.",
+  "start": 653.22
+ },
+ {
+  "i": 139,
+  "pl": "To skąd to dorywcze zajęcie po godzinach?",
+  "start": 655.88
+ },
+ {
+  "i": 140,
+  "pl": "Włamania? Nie wiem. Może nuda?",
+  "start": 659.25
+ },
+ {
+  "i": 141,
+  "pl": "O, nuda.",
+  "start": 663.76
+ },
+ {
+  "i": 142,
+  "pl": "Tak. I ambicja.",
+  "start": 665.54
+ },
+ {
+  "i": 143,
+  "pl": "Przepraszam, zapomniałam się, już nie będę.",
+  "start": 668.3
+ },
+ {
+  "i": 144,
+  "pl": "Nie, ale proszę, proszę sobie swobodnie kraść.",
+  "start": 670.32
+ },
+ {
+  "i": 145,
+  "pl": "Dziękuję.",
+  "start": 676.42
+ },
+ {
+  "i": 146,
+  "pl": "Niesamowite.",
+  "start": 679.08
+ },
+ {
+  "i": 147,
+  "pl": "Czuję się jakby sąsiedzi byli oddzieleni ode mnie tylko jakąś dyktą. Wiem kiedy kaszlą, śmieją się, ziewają, a oni nawet nie mają pojęcia, że pan mnie tu właśnie okrada.",
+  "start": 682.75
+ },
+ {
+  "i": 148,
+  "pl": "A czuje pan ten dreszczyk emocji? W takim mrowisku dokonuje pan przestępstwa.",
+  "start": 697.39
+ },
+ {
+  "i": 149,
+  "pl": "No, pewnie. Ale porządny trening jest konieczny, jeśli chce się zostać mistrzem.",
+  "start": 706.02
+ },
+ {
+  "i": 150,
+  "pl": "Mistrz? Rabunku w wadze M3. Niezauważony w dziesięciopiętrowym bloku. Docenia mnie pani?",
+  "start": 712.68
+ },
+ {
+  "i": 151,
+  "pl": "Chyba próbuje zrozumieć.",
+  "start": 721.12
+ },
+ {
+  "i": 152,
+  "pl": "Chodzi o to, żeby zerwać się z łańcucha.",
+  "start": 723.83
+ },
+ {
+  "i": 153,
+  "pl": "No, gdy pewnego dnia pana złapią, to dopiero wezmą pana na łańcuch.",
+  "start": 727.22
+ },
+ {
+  "i": 154,
+  "pl": "Być może, ale co przekroczę, to moje. Czego się dorobię, też moje.",
+  "start": 732.07
+ },
+ {
+  "i": 155,
+  "pl": "A, proszę się dorabiać. Chętnie popatrzę, jak to się robi.",
+  "start": 736.55
+ },
+ {
+  "i": 156,
+  "pl": "Chce się pani pić?",
+  "start": 742.69
+ },
+ {
+  "i": 157,
+  "pl": "O nie, nie śmiem prosić.",
+  "start": 744.09
+ },
+ {
+  "i": 158,
+  "pl": "Teraz będę plądrował i przez dłuższą chwilę nie będę mógł poświęcić pani zbyt wiele uwagi.",
+  "start": 747.9
+ },
+ {
+  "i": 159,
+  "pl": "Ale to jest w pełni zrozumiałe. I nie mam za złe.",
+  "start": 754.12
+ },
+ {
+  "i": 160,
+  "pl": "Gdy będę chciała piciu papu albo siusiu, to zawołam.",
+  "start": 758.84
+ },
+ {
+  "i": 161,
+  "pl": "Dobrze.",
+  "start": 763.54
+ },
+ {
+  "i": 162,
+  "pl": "Nie no, panie, to są jakieś żarty.",
+  "start": 766.52
+ },
+ {
+  "i": 163,
+  "pl": "Niech pan będzie ciszej. Ja mam dziecko za ścianą.",
+  "start": 769.18
+ },
+ {
+  "i": 164,
+  "pl": "Oczywiście, zapomniałem, ale nie obudził się, więc spokojnie.",
+  "start": 771.56
+ },
+ {
+  "i": 165,
+  "pl": "Nic się nie dzieje, kochanie. Ta półka mi się tylko oberwała. Albo sufit.",
+  "start": 777.32
+ },
+ {
+  "i": 166,
+  "pl": "Tu stale.",
+  "start": 788.28
+ },
+ {
+  "i": 167,
+  "pl": "No i co pan narobił?",
+  "start": 790.27
+ },
+ {
+  "i": 168,
+  "pl": "Przepraszam.",
+  "start": 791.9
+ },
+ {
+  "i": 169,
+  "pl": "Mhm, śpij. Śpij, kochanie. Mama tylko poszła siusiu.",
+  "start": 794.16
+ },
+ {
+  "i": 170,
+  "pl": "Mamo!",
+  "start": 799.07
+ },
+ {
+  "i": 171,
+  "pl": "Zaraz do ciebie przyjdę.",
+  "start": 799.99
+ },
+ {
+  "i": 172,
+  "pl": "Co teraz?",
+  "start": 802.21
+ },
+ {
+  "i": 173,
+  "pl": "Niech mnie pan rozwiąże.",
+  "start": 804.7
+ },
+ {
+  "i": 174,
+  "pl": "Nie, no, jak to, dopiero panią związałem. I to kupa roboty.",
+  "start": 806.31
+ },
+ {
+  "i": 175,
+  "pl": "Może niech się małe wypłacze.",
+  "start": 810.71
+ },
+ {
+  "i": 176,
+  "pl": "Ja to wypłaczę, to czterolatek.",
+  "start": 812.03
+ },
+ {
+  "i": 177,
+  "pl": "Wstanie i przyjdzie tu.",
+  "start": 815.37
+ },
+ {
+  "i": 178,
+  "pl": "Mamo!",
+  "start": 816.79
+ },
+ {
+  "i": 179,
+  "pl": "Co mu wtedy powiem? Że jest pan nowym tatusiem?",
+  "start": 817.71
+ },
+ {
+  "i": 180,
+  "pl": "Nie wiem, schowam się.",
+  "start": 820.53
+ },
+ {
+  "i": 181,
+  "pl": "Nie, przecież jestem związana.",
+  "start": 821.73
+ },
+ {
+  "i": 182,
+  "pl": "To może rozwiąże tylko ręce.",
+  "start": 823.49
+ },
+ {
+  "i": 183,
+  "pl": "To co, mam się czołgać do pokoju?",
+  "start": 825.33
+ },
+ {
+  "i": 184,
+  "pl": "Albo, albo przyskakać.",
+  "start": 827.39
+ },
+ {
+  "i": 185,
+  "pl": "No dobra.",
+  "start": 831.64
+ },
+ {
+  "i": 186,
+  "pl": "Już idę, kochanie?",
+  "start": 834.46
+ },
+ {
+  "i": 187,
+  "pl": "Mama już idzie?",
+  "start": 837.93
+ },
+ {
+  "i": 188,
+  "pl": "Cholera, na podwójna ksemka.",
+  "start": 840.37
+ },
+ {
+  "i": 189,
+  "pl": "A nie mógł pan związać czegoś prostszego?",
+  "start": 842.61
+ },
+ {
+  "i": 190,
+  "pl": "Co, na zakładniczce?",
+  "start": 845.45
+ },
+ {
+  "i": 191,
+  "pl": "Na kobiecie w szlafroku.",
+  "start": 846.47
+ },
+ {
+  "i": 192,
+  "pl": "Dobra, już, już, już, już.",
+  "start": 848.27
+ },
+ {
+  "i": 193,
+  "pl": "Musi pan częściej wpadać. Kryminalista w mieszkaniu działa na małego uspokajająco.",
+  "start": 891.94
+ },
+ {
+  "i": 194,
+  "pl": "Jeszcze nie kryminalista. Jeszcze, jeszcze.",
+  "start": 897.64
+ },
+ {
+  "i": 195,
+  "pl": "Dobra, to co? Pomóc panu szukać?",
+  "start": 900.24
+ },
+ {
+  "i": 196,
+  "pl": "Nie, dziękuję, lubię to.",
+  "start": 904.17
+ },
+ {
+  "i": 197,
+  "pl": "Ja mogę rozrysować mapę mieszkania. Z krzyżykami, żeby było więcej frajdy, co?",
+  "start": 907.44
+ },
+ {
+  "i": 198,
+  "pl": "No, zmieści się na bilecie tramwajowym.",
+  "start": 912.65
+ },
+ {
+  "i": 199,
+  "pl": "Może pani zaparzyć herbatę.",
+  "start": 916.02
+ },
+ {
+  "i": 200,
+  "pl": "Herbatę?",
+  "start": 920.26
+ },
+ {
+  "i": 201,
+  "pl": "No, skoro już panią rozwiązałem i ma pani wolne ręce.",
+  "start": 921.0
+ },
+ {
+  "i": 202,
+  "pl": "Nie ukrywam, że trochę tu chłodnie.",
+  "start": 923.1
+ },
+ {
+  "i": 203,
+  "pl": "Bo nie opłaciłam rachunku za ogrzewanie. Pracuję dorywczo, a teraz nie mogę, bo mały zachorował. Ojciec dziecka nie płaci alimentów, muszę poszukać innych rozwiązań.",
+  "start": 924.86
+ },
+ {
+  "i": 204,
+  "pl": "Na przykład takiego, że herbatka u mnie kosztuje dyszkę.",
+  "start": 936.44
+ },
+ {
+  "i": 205,
+  "pl": "Słucham?",
+  "start": 944.75
+ },
+ {
+  "i": 206,
+  "pl": "Dyszka za herbatkę.",
+  "start": 945.85
+ },
+ {
+  "i": 207,
+  "pl": "Nie!",
+  "start": 947.23
+ },
+ {
+  "i": 208,
+  "pl": "Cukier za piątaka.",
+  "start": 949.08
+ },
+ {
+  "i": 209,
+  "pl": "I cena dotyczy łyżeczki, bo ja nie wiem ile pan słodzi. Płatne z góry.",
+  "start": 950.58
+ },
+ {
+  "i": 210,
+  "pl": "Drogo!",
+  "start": 955.5
+ },
+ {
+  "i": 211,
+  "pl": "Ale otworzyłam dla pana prywatny lokal w nietypowych godzinach. To jest elitarna przyjemność.",
+  "start": 956.56
+ },
+ {
+  "i": 212,
+  "pl": "Sam sobie otworzyłem ten lokal.",
+  "start": 962.8
+ },
+ {
+  "i": 213,
+  "pl": "Ale szafkę z herbatką otwieram ja.",
+  "start": 966.31
+ },
+ {
+  "i": 214,
+  "pl": "Dyszka.",
+  "start": 975.83
+ },
+ {
+  "i": 215,
+  "pl": "Moje ostatnie słowo.",
+  "start": 977.79
+ },
+ {
+  "i": 216,
+  "pl": "Oczywiście.",
+  "start": 980.03
+ },
+ {
+  "i": 217,
+  "pl": "Proszę zaczekać minutkę. Właśnie ją zarabiam.",
+  "start": 981.25
+ },
+ {
+  "i": 218,
+  "pl": "O, jest torebka. A w torebce portfel. A w portfelu?",
+  "start": 984.17
+ },
+ {
+  "i": 219,
+  "pl": "Osiem złotych. Wróciłem z pracy, ale niestety mam tylko osiem złotych.",
+  "start": 992.21
+ },
+ {
+  "i": 220,
+  "pl": "Ooo, no to dwójkę będzie pan musiał dorzucić z własnych oszczędności.",
+  "start": 997.35
+ },
+ {
+  "i": 221,
+  "pl": "Zabawna pani jest, proszę. Dwójka, zaraz ją sobie ukradnę.",
+  "start": 1004.11
+ },
+ {
+  "i": 222,
+  "pl": "Tak, zobaczymy.",
+  "start": 1009.44
+ },
+ {
+  "i": 223,
+  "pl": "Wracam do pracy.",
+  "start": 1011.86
+ },
+ {
+  "i": 224,
+  "pl": "A proszę, proszę.",
+  "start": 1013.96
+ },
+ {
+  "i": 225,
+  "pl": "Ja to nigdy nie myślałam, że spotka mnie takie wyróżnienie. No, że zostanę wybrana na cel kradzieży. Jeszcze pół godziny temu wydawało mi się, że nic nie mam.",
+  "start": 1017.14
+ },
+ {
+  "i": 226,
+  "pl": "A teraz, kiedy grzebie pan w tych moich szafkach, czuję się prawie majętna. Dziękuję.",
+  "start": 1029.99
+ },
+ {
+  "i": 227,
+  "pl": "Nie ma za co.",
+  "start": 1037.01
+ },
+ {
+  "i": 228,
+  "pl": "Jest pan tak dokładny, że dopiero teraz mogę mieć prawdziwą pewność, że zostaję z niczym. To jest bardzo oczyszczające. Wreszcie będę mogła zacząć od zera. Od zera zer. Proszę.",
+  "start": 1044.26
+ },
+ {
+  "i": 229,
+  "pl": "Przepraszam.",
+  "start": 1059.46
+ },
+ {
+  "i": 230,
+  "pl": "Nie jest panu mnie żal. Mam małe dziecko i żadnego wsparcia.",
+  "start": 1060.32
+ },
+ {
+  "i": 231,
+  "pl": "Wie pani, takie sytuacje graniczne często dobrze wpływają na człowieka. Wiem po sobie. Od dna można się już tylko odbić. To działa mobilizująco.",
+  "start": 1068.21
+ },
+ {
+  "i": 232,
+  "pl": "Od dna można się już tylko odbić. To piękne. Musi pan to opublikować w dziale poetyckim jakiejś osiedlowej gazetki.",
+  "start": 1077.63
+ },
+ {
+  "i": 233,
+  "pl": "Poważnie. Może wpadnie pani na jakiś świetny pomysł, rozkręci interes albo przynajmniej zrobi ojcu dziecka taką awanturę, że wreszcie zapłaci alimenty.",
+  "start": 1088.8
+ },
+ {
+  "i": 234,
+  "pl": "O, a opowie pan coś więcej o tym karate?",
+  "start": 1101.73
+ },
+ {
+  "i": 235,
+  "pl": "Karate znaczy pusta ręka.",
+  "start": 1110.05
+ },
+ {
+  "i": 236,
+  "pl": "Czyżby to o mnie i o moim ubóstwie?",
+  "start": 1119.18
+ },
+ {
+  "i": 237,
+  "pl": "Chodzi o to, że nie ma się w ręce żadnej broni, walczy się gołymi rękami i też o to, że pustka sama w sobie stanowi serce każdego istnienia.",
+  "start": 1122.98
+ },
+ {
+  "i": 238,
+  "pl": "Nie rozumiem. A skąd pan to wziął?",
+  "start": 1135.11
+ },
+ {
+  "i": 239,
+  "pl": "Z jednej książki azjatyckiej.",
+  "start": 1137.91
+ },
+ {
+  "i": 240,
+  "pl": "Ojej, czyta pan?",
+  "start": 1140.51
+ },
+ {
+  "i": 241,
+  "pl": "Proszę nie kpić ze mnie. Chodzi o to, żeby stać się czystym i ogołoconym ze złych skłonności oraz nawyków.",
+  "start": 1142.39
+ },
+ {
+  "i": 242,
+  "pl": "I to się kryje pod tym zdaniem?",
+  "start": 1149.87
+ },
+ {
+  "i": 243,
+  "pl": "Tak.",
+  "start": 1151.81
+ },
+ {
+  "i": 244,
+  "pl": "No, więc chyba pan też nie zrozumiał, panie włamywaczu.",
+  "start": 1152.19
+ },
+ {
+  "i": 245,
+  "pl": "Mam wymieniać pana złe skłonności?",
+  "start": 1155.99
+ },
+ {
+  "i": 246,
+  "pl": "Nie trzeba.",
+  "start": 1158.73
+ },
+ {
+  "i": 247,
+  "pl": "No dobra.",
+  "start": 1160.03
+ },
+ {
+  "i": 248,
+  "pl": "A czy kobieta też może się tego nauczyć?",
+  "start": 1162.49
+ },
+ {
+  "i": 249,
+  "pl": "Pewnie. Nie siła jest najważniejsza, tylko szybkość.",
+  "start": 1166.15
+ },
+ {
+  "i": 250,
+  "pl": "Ale serię.",
+  "start": 1170.97
+ },
+ {
+  "i": 251,
+  "pl": "I nauczyłby mnie pan jakiegoś takiego morderczego ciosu?",
+  "start": 1172.18
+ },
+ {
+  "i": 252,
+  "pl": "Ciosu alimentacyjnego, heja!",
+  "start": 1179.62
+ },
+ {
+  "i": 253,
+  "pl": "Do efektów dochodzi się wieloletnią pracą, a nasz wspólny wieczór wkrótce dobiega końca.",
+  "start": 1182.69
+ },
+ {
+  "i": 254,
+  "pl": "Jestem pojętna.",
+  "start": 1189.27
+ },
+ {
+  "i": 255,
+  "pl": "A ja zajęty.",
+  "start": 1190.33
+ },
+ {
+  "i": 256,
+  "pl": "To co ja będę miała z tego naszego spotkania, no? Dużo bardziej interesuje mnie, co ja będę z niego miał.",
+  "start": 1191.69
+ },
+ {
+  "i": 257,
+  "pl": "Cia.",
+  "start": 1198.03
+ },
+ {
+  "i": 258,
+  "pl": "I jakie wnioski?",
+  "start": 1199.52
+ },
+ {
+  "i": 259,
+  "pl": "Skromne, ale nie beznadziejne.",
+  "start": 1200.7
+ },
+ {
+  "i": 260,
+  "pl": "A pokaże pan mi te łupy?",
+  "start": 1202.66
+ },
+ {
+  "i": 261,
+  "pl": "Jasne.",
+  "start": 1205.28
+ },
+ {
+  "i": 262,
+  "pl": "Mam trochę biżuterii. Aha. Srebrny łańcuszek, trzy złote metaliki, bransoletka, również złota, no i zegarek.",
+  "start": 1207.67
+ },
+ {
+  "i": 263,
+  "pl": "A to jest mój stary zegarek. Ma srebrne elementy. A to stary, dziecięcy zegarek. Ma srebrne elementy.",
+  "start": 1220.57
+ },
+ {
+  "i": 264,
+  "pl": "A już pan to mówił?",
+  "start": 1225.71
+ },
+ {
+  "i": 265,
+  "pl": "Wiem, ale to pani powtórzyła to zdanie o zegarku.",
+  "start": 1226.57
+ },
+ {
+  "i": 266,
+  "pl": "Dostałam go od dziadka i bardzo go kochałam.",
+  "start": 1228.65
+ },
+ {
+  "i": 267,
+  "pl": "Jakie jeszcze pamiątki rodzinne mi pan odbierze?",
+  "start": 1231.88
+ },
+ {
+  "i": 268,
+  "pl": "No nie wiem, dla mnie to po prostu rzeczy. No naprawdę.",
+  "start": 1234.58
+ },
+ {
+  "i": 269,
+  "pl": "To naturalne, że jest pani na mnie trochę zła. Ale proszę powściągnąć emocje. To nie jest nic osobistego. Nic do pani nie mam, naprawdę.",
+  "start": 1238.26
+ },
+ {
+  "i": 270,
+  "pl": "Ulżyło mi. To mogło spotkać każdego.",
+  "start": 1252.15
+ },
+ {
+  "i": 271,
+  "pl": "Tak, ale spotyka mnie.",
+  "start": 1255.61
+ },
+ {
+  "i": 272,
+  "pl": "I wszystkie plagi, nawet te najbardziej niesprawiedliwe i niezasłużone spadają na mnie.",
+  "start": 1257.01
+ },
+ {
+  "i": 273,
+  "pl": "Myślę, że pani przesadza.",
+  "start": 1261.93
+ },
+ {
+  "i": 274,
+  "pl": "Wcale nie.",
+  "start": 1263.57
+ },
+ {
+  "i": 275,
+  "pl": "Ależ tak.",
+  "start": 1264.31
+ },
+ {
+  "i": 276,
+  "pl": "A poza tym to nie jest zdrowe podejście. Filozofia wschodu zalecałaby spokój.",
+  "start": 1265.05
+ },
+ {
+  "i": 277,
+  "pl": "Okradasz mnie.",
+  "start": 1272.13
+ },
+ {
+  "i": 278,
+  "pl": "No tak, tak, spokojnie, bo będę musiał panią obezwładnić. I związać.",
+  "start": 1272.95
+ },
+ {
+  "i": 279,
+  "pl": "A, mam to gdzieś.",
+  "start": 1277.33
+ },
+ {
+  "i": 280,
+  "pl": "Ale obudzi pani dziecko.",
+  "start": 1278.25
+ },
+ {
+  "i": 281,
+  "pl": "Okej.",
+  "start": 1279.47
+ },
+ {
+  "i": 282,
+  "pl": "Co jeszcze mi zabrałeś?",
+  "start": 1282.22
+ },
+ {
+  "i": 283,
+  "pl": "Eee, pięćdziesiąt trzy złote.",
+  "start": 1286.1
+ },
+ {
+  "i": 284,
+  "pl": "Pięćdziesiąt trzy?",
+  "start": 1290.3
+ },
+ {
+  "i": 285,
+  "pl": "No musi pani częściej sprawdzać kieszenie i nie rzucać monet, gdzie popadnie.",
+  "start": 1291.38
+ },
+ {
+  "i": 286,
+  "pl": "Sporo było też w skarbonce.",
+  "start": 1295.34
+ },
+ {
+  "i": 287,
+  "pl": "Okradasz dziecięce skarbonki i twierdzisz, że kieruje tobą ambicja. Nie waż się słodzić herbaty, nie zapłaciłeś.",
+  "start": 1297.0
+ },
+ {
+  "i": 288,
+  "pl": "A propos, łyżeczki też zabiorę.",
+  "start": 1302.96
+ },
+ {
+  "i": 289,
+  "pl": "po moim trupie.",
+  "start": 1305.8
+ },
+ {
+  "i": 290,
+  "pl": "Oby nie.",
+  "start": 1307.73
+ },
+ {
+  "i": 291,
+  "pl": "Nie podoba mi się bardzo, że mówi pani do mnie na ty. Odbieram to jako brak szacunku. A szacunek w tej, tak stresującej i niecodziennej, jak nasza sytuacja, jest szczególnie ważny. Celebrujmy go.",
+  "start": 1309.14
+ },
+ {
+  "i": 292,
+  "pl": "Proszę pana. Proszę pana gnoja.",
+  "start": 1324.04
+ },
+ {
+  "i": 293,
+  "pl": "Dobra, co jeszcze tam pan ma?",
+  "start": 1328.02
+ },
+ {
+  "i": 294,
+  "pl": "Znalazłem bardzo ciekawą rzecz za zasłoną.",
+  "start": 1330.51
+ },
+ {
+  "i": 295,
+  "pl": "To stare graty, które zostawił ojciec dziecka. Miałam je wyrzucić.",
+  "start": 1333.13
+ },
+ {
+  "i": 296,
+  "pl": "Naprawdę? Proszę zobaczyć.",
+  "start": 1336.99
+ },
+ {
+  "i": 297,
+  "pl": "Co to niby jest?",
+  "start": 1341.18
+ },
+ {
+  "i": 298,
+  "pl": "Komplet kołpaków.",
+  "start": 1346.08
+ },
+ {
+  "i": 299,
+  "pl": "Oj, chłopcy i te wasze zabawki.",
+  "start": 1348.24
+ },
+ {
+  "i": 300,
+  "pl": "Ale pochodzą z dobrego auta, raczej zagranicznego i już zabytkowego. U nas prawie się takie nie zdarzają.",
+  "start": 1350.84
+ },
+ {
+  "i": 301,
+  "pl": "Ta no, przywiózł je z wyjazdu do NRD. Leżały na poboczu, komuś pewnie odpadły.",
+  "start": 1356.96
+ },
+ {
+  "i": 302,
+  "pl": "Wszystkie cztery?",
+  "start": 1364.18
+ },
+ {
+  "i": 303,
+  "pl": "Sugeruje pan.",
+  "start": 1367.32
+ },
+ {
+  "i": 304,
+  "pl": "No oczywiście.",
+  "start": 1368.38
+ },
+ {
+  "i": 305,
+  "pl": "A to...",
+  "start": 1369.48
+ },
+ {
+  "i": 306,
+  "pl": "No tak, tak, tak. Przecież cały czas mi pani powtarza, że panią oszukuję.",
+  "start": 1370.56
+ },
+ {
+  "i": 307,
+  "pl": "Ale myślałam, że tylko mnie, że to ja jestem taka miękka. No wie pan, o co mi chodzi.",
+  "start": 1374.82
+ },
+ {
+  "i": 308,
+  "pl": "Jako włamywacz z pewnym doświadczeniem muszę powiedzieć pani, że wcale pani nie jest taka miękka.",
+  "start": 1379.52
+ },
+ {
+  "i": 309,
+  "pl": "Nie jestem?",
+  "start": 1386.81
+ },
+ {
+  "i": 310,
+  "pl": "Skąd? Jest pani bardzo silna.",
+  "start": 1388.17
+ },
+ {
+  "i": 311,
+  "pl": "A, tak.",
+  "start": 1391.34
+ },
+ {
+  "i": 312,
+  "pl": "Sądzę, że dogadywanie się z włamywaczem nie jest objawem siły. Znaczy, obezwładnić go — tak chciałam.",
+  "start": 1392.82
+ },
+ {
+  "i": 313,
+  "pl": "Nie miałaby pani ze mną żadnych szans, więc zachowała się pani bardzo odważnie i rozsądnie.",
+  "start": 1400.09
+ },
+ {
+  "i": 314,
+  "pl": "Dziękuję.",
+  "start": 1405.59
+ },
+ {
+  "i": 315,
+  "pl": "Jako zbir czuję, że mogę pani zaufać, że możemy się dogadać, wzajemnie zadbać o nasze interesy, granice, bo pani jest ludzka i bystra.",
+  "start": 1406.45
+ },
+ {
+  "i": 316,
+  "pl": "Jestem trochę zażenowana tym wyznaniem.",
+  "start": 1417.65
+ },
+ {
+  "i": 317,
+  "pl": "Przepraszam.",
+  "start": 1422.26
+ },
+ {
+  "i": 318,
+  "pl": "Ale nie, nic nie szkodzi.",
+  "start": 1423.02
+ },
+ {
+  "i": 319,
+  "pl": "Nie, po prostu chcę, żeby spojrzała pani na tę sytuację z boku. Pijemy razem herbatę, dziecko śpi. Jesteśmy jak szczęśliwa rodzina, której żadne z nas nie ma.",
+  "start": 1424.63
+ },
+ {
+  "i": 320,
+  "pl": "Słucham?",
+  "start": 1439.29
+ },
+ {
+  "i": 321,
+  "pl": "Chcę tylko powiedzieć, że dała sobie pani radę.",
+  "start": 1441.45
+ },
+ {
+  "i": 322,
+  "pl": "Myślę, że to też trochę dlatego, że z pana jest taki włamywacz jak z koziej dupy trąba.",
+  "start": 1447.24
+ },
+ {
+  "i": 323,
+  "pl": "Po prostu cenię kulturę osobistą.",
+  "start": 1455.56
+ },
+ {
+  "i": 324,
+  "pl": "Ale w pewnych sytuacjach odrobina nieokrzesania byłaby jak najbardziej na miejscu. Znaczy nie to, że zachęcam, ale myślę, że to by było z korzyścią dla pana.",
+  "start": 1458.79
+ },
+ {
+  "i": 325,
+  "pl": "W wielowiekowej tradycji napadów rabunkowych wypracowano pewien styl nie bez powodu.",
+  "start": 1470.37
+ },
+ {
+  "i": 326,
+  "pl": "Nie do końca się zgodzę.",
+  "start": 1475.67
+ },
+ {
+  "i": 327,
+  "pl": "Wie pani, moglibyśmy na dzień dobry wytoczyć wszystkie działa. Pani zaczęłaby krzyczeć, szamotać się ze mną, zwróciłaby uwagę sąsiadów, sprowadziła policję, a ja wtedy musiałbym odpowiedzieć na to, użyć siły.",
+  "start": 1477.89
+ },
+ {
+  "i": 328,
+  "pl": "Może stałaby się pani jakaś krzywda? Może przez nieuwagę bym panią nawet zabił?",
+  "start": 1492.68
+ },
+ {
+  "i": 329,
+  "pl": "Skrzywdził dziecko?",
+  "start": 1499.1
+ },
+ {
+  "i": 330,
+  "pl": "Ja bym nic nie zgarnął, trafił do więzienia. Czuł się jak śmieć. A państwo straciliby życie. Wszyscy byśmy przegrali.",
+  "start": 1500.94
+ },
+ {
+  "i": 331,
+  "pl": "Sądzi pan, że mógłby zabić?",
+  "start": 1512.03
+ },
+ {
+  "i": 332,
+  "pl": "Mógłbym.",
+  "start": 1514.67
+ },
+ {
+  "i": 333,
+  "pl": "Nie wydaje mi się.",
+  "start": 1515.89
+ },
+ {
+  "i": 334,
+  "pl": "Jestem zabójcą.",
+  "start": 1517.09
+ },
+ {
+  "i": 335,
+  "pl": "Od kiedy?",
+  "start": 1521.03
+ },
+ {
+  "i": 336,
+  "pl": "Od tygodnia.",
+  "start": 1523.29
+ },
+ {
+  "i": 337,
+  "pl": "U, to był ładny dom. W środku rodzina. Przywitałem się grzecznie, ale ten mężczyzna zamiast zaakceptować beznadziejną sytuację, w której się znaleźliśmy i spróbować się jakoś dogadać, rzucił się na mnie. Mam czarny pas, a to jak licencja na zabijanie. Pchnąłem go, uderzył głową o drewnianą belkę.",
+  "start": 1524.19
+ },
+ {
+  "i": 338,
+  "pl": "Powiedziałem jego żonie i córce, że żyje, że tylko go ogłuszyłem. Nie miałem odwagi powiedzieć im prawdy. Zabrałem łupy i wyszedłem.",
+  "start": 1555.91
+ },
+ {
+  "i": 339,
+  "pl": "Boi się mnie pani teraz?",
+  "start": 1570.02
+ },
+ {
+  "i": 340,
+  "pl": "Nie.",
+  "start": 1571.95
+ },
+ {
+  "i": 341,
+  "pl": "Brzydzi się pani?",
+  "start": 1573.84
+ },
+ {
+  "i": 342,
+  "pl": "Nie.",
+  "start": 1576.65
+ },
+ {
+  "i": 343,
+  "pl": "Najpierw chciałem się schować, nie wychodzić z domu już nigdy. Siedziałem kilka dni z tą normalnością, z tymi obiadami, śmiechem dzieci, z tymi wszystkimi dźwiękami, które niosą się od sąsiadów, jak w jakimś śnie.",
+  "start": 1578.56
+ },
+ {
+  "i": 344,
+  "pl": "Kolega zadzwonił, że potrzebujemy więcej pieniędzy. Że dobrze byłoby coś skołować. Najpierw nie chciałem o tym słyszeć, ale męczył mnie. Żona zaczęła dopytywać, zgodziłem się. Wyszedłem wieczorem z domu, włamałem się do losowego mieszkania.",
+  "start": 1599.36
+ },
+ {
+  "i": 345,
+  "pl": "Mojego?",
+  "start": 1615.32
+ },
+ {
+  "i": 346,
+  "pl": "Tak.",
+  "start": 1616.68
+ },
+ {
+  "i": 347,
+  "pl": "Wybrałem ostatnie światło w oknie, które się jeszcze paliło i wszedłem.",
+  "start": 1617.99
+ },
+ {
+  "i": 348,
+  "pl": "A mówiłam dzieciakowi, żeby zasypiał szybciej.",
+  "start": 1624.12
+ },
+ {
+  "i": 349,
+  "pl": "Mały nie przyniósł mi dziś szczęścia. Nie.",
+  "start": 1628.53
+ },
+ {
+  "i": 350,
+  "pl": "Ojej, a pan zdejmuje kominiarkę?",
+  "start": 1631.69
+ },
+ {
+  "i": 351,
+  "pl": "Tak, niewygodnie mi. Zresztą i tak wszystko pani powiedziałem. Nie mam po co dłużej się ukrywać.",
+  "start": 1634.88
+ },
+ {
+  "i": 352,
+  "pl": "Akurat myślę, że jest dokładnie na odwrót.",
+  "start": 1642.28
+ },
+ {
+  "i": 353,
+  "pl": "Wszystko mi jedno.",
+  "start": 1645.94
+ },
+ {
+  "i": 354,
+  "pl": "Ale pan smutny.",
+  "start": 1648.31
+ },
+ {
+  "i": 355,
+  "pl": "To sąsiad. Z dołu. Nienormalny.",
+  "start": 1656.11
+ },
+ {
+  "i": 356,
+  "pl": "Zaczyna grać o różnych porach dnia i nocy.",
+  "start": 1663.77
+ },
+ {
+  "i": 357,
+  "pl": "Samotny?",
+  "start": 1668.35
+ },
+ {
+  "i": 358,
+  "pl": "Tak. To taki blok na samotne matki, samotnych pianistów, starców, małe metraża.",
+  "start": 1669.79
+ },
+ {
+  "i": 359,
+  "pl": "Zatańczy pani?",
+  "start": 1684.48
+ },
+ {
+  "i": 360,
+  "pl": "Nie no, bez przesady.",
+  "start": 1685.72
+ },
+ {
+  "i": 361,
+  "pl": "Przepraszam.",
+  "start": 1687.18
+ },
+ {
+  "i": 362,
+  "pl": "Albo niech będzie. To pianino strasznie mnie drażni. Może jeśli go jakoś użyjemy, będzie lepiej? Serio? Wow. Super.",
+  "start": 1690.4
+ },
+ {
+  "i": 363,
+  "pl": "A wybrał pan na napad takie miejsce, żeby pana złapali?",
+  "start": 1721.98
+ },
+ {
+  "i": 364,
+  "pl": "To losowe miejsce, mówiłem.",
+  "start": 1726.98
+ },
+ {
+  "i": 365,
+  "pl": "Ale to głupie miejsce. Takie, że łatwo pana złapać. Gdzie jest pełno ludzi, a mało pieniędzy.",
+  "start": 1730.07
+ },
+ {
+  "i": 366,
+  "pl": "Zgłosi się pan na policję?",
+  "start": 1740.44
+ },
+ {
+  "i": 367,
+  "pl": "Nie wiem jeszcze.",
+  "start": 1743.44
+ },
+ {
+  "i": 368,
+  "pl": "Mam rodzinę na utrzymaniu, dzieci, pracę, którą lubię. Na co dzień jestem miłym, uprzejmym gościem. Wolałbym, żeby sami mnie złapali.",
+  "start": 1745.08
+ },
+ {
+  "i": 369,
+  "pl": "Mam zacząć krzyczeć.",
+  "start": 1752.88
+ },
+ {
+  "i": 370,
+  "pl": "Obudzi pani dziecko.",
+  "start": 1754.28
+ },
+ {
+  "i": 371,
+  "pl": "W zeszłym miesiącu, tu nieopodal, na najbardziej żadnej z żadnych ulic, jakiś człowiek zastrzelił innego człowieka.",
+  "start": 1760.34
+ },
+ {
+  "i": 372,
+  "pl": "Nijaki człowiek, nie spodziewałabym się po nim niczego, a już na pewno nie czegoś takiego.",
+  "start": 1771.11
+ },
+ {
+  "i": 373,
+  "pl": "Podobno chciał tylko pomachać bronią przed twarzą tego drugiego, ale pistolet wystrzelił.",
+  "start": 1777.58
+ },
+ {
+  "i": 374,
+  "pl": "To historia z morałem dla mnie?",
+  "start": 1785.48
+ },
+ {
+  "i": 375,
+  "pl": "Tak, lubię pouczać innych.",
+  "start": 1788.57
+ },
+ {
+  "i": 376,
+  "pl": "Ale niech pan lepiej uważa.",
+  "start": 1790.41
+ },
+ {
+  "i": 377,
+  "pl": "Bo pewnego dnia trafi pan na grubszą rybę i skończy z przewierconymi kolanami.",
+  "start": 1792.17
+ },
+ {
+  "i": 378,
+  "pl": "Albo i gorzej.",
+  "start": 1799.64
+ },
+ {
+  "i": 379,
+  "pl": "Może tak, może nie.",
+  "start": 1802.17
+ },
+ {
+  "i": 380,
+  "pl": "Ja też lubię pouczać innych i powiem pani, że za ten obraz może pani dostać trochę pieniędzy. Na pewno starczy pani na lekarstwa i rachunki.",
+  "start": 1804.21
+ },
+ {
+  "i": 381,
+  "pl": "Nie jest mój.",
+  "start": 1813.67
+ },
+ {
+  "i": 382,
+  "pl": "Ojca dziecka?",
+  "start": 1814.65
+ },
+ {
+  "i": 383,
+  "pl": "Co?",
+  "start": 1815.75
+ },
+ {
+  "i": 384,
+  "pl": "Czyli tak jakby należy się pani.",
+  "start": 1816.63
+ },
+ {
+  "i": 385,
+  "pl": "Ale pan go nie chce?",
+  "start": 1819.35
+ },
+ {
+  "i": 386,
+  "pl": "Nie zabieram obrazów, bo zbyt łatwo je namierzyć.",
+  "start": 1820.69
+ },
+ {
+  "i": 387,
+  "pl": "Aaa.",
+  "start": 1823.75
+ },
+ {
+  "i": 388,
+  "pl": "Zabiorę jeszcze tylko jedno futro z szafy.",
+  "start": 1825.28
+ },
+ {
+  "i": 389,
+  "pl": "A zegarek?",
+  "start": 1827.26
+ },
+ {
+  "i": 390,
+  "pl": "Mówiłem, że ma srebrne elementy, że to nic osobistego.",
+  "start": 1828.02
+ },
+ {
+  "i": 391,
+  "pl": "Jasne.",
+  "start": 1831.4
+ },
+ {
+  "i": 392,
+  "pl": "To co, to do zobaczenia.",
+  "start": 1835.02
+ },
+ {
+  "i": 393,
+  "pl": "W jakimś osiedlowym sklepie albo na placu zabaw, nie?",
+  "start": 1839.21
+ },
+ {
+  "i": 394,
+  "pl": "Ale proszę nie machać do mnie na ulicy, apeluję o rozsądek.",
+  "start": 1844.24
+ },
+ {
+  "i": 395,
+  "pl": "Jestem rozsądna, ale sam pan mówił, nie?",
+  "start": 1849.34
+ },
+ {
+  "i": 396,
+  "pl": "Cieszę się, że panią spotkałem.",
+  "start": 1854.18
+ },
+ {
+  "i": 397,
+  "pl": "Wzajemnie.",
+  "start": 1857.6
+ },
+ {
+  "i": 398,
+  "pl": "I wie pan co? Dobrze, że pan przyszedł. Włamał się i mnie okradł. Wreszcie trochę akcji.",
+  "start": 1859.21
+ },
+ {
+  "i": 399,
+  "pl": "Polecam się na przyszłość.",
+  "start": 1868.18
+ },
+ {
+  "i": 400,
+  "pl": "Ale gdy pan stąd wyjdzie, to ja zadzwonię na policję.",
+  "start": 1871.65
+ },
+ {
+  "i": 401,
+  "pl": "To zrozumiałe. Proszę dzwonić. Proszę się nie dawać okradać.",
+  "start": 1877.39
+ },
+ {
+  "i": 402,
+  "pl": "Halo, to ja. Dzwonię jeszcze raz, bo tak wiem, że jest środek nocy, wiem.",
+  "start": 1894.38
+ },
+ {
+  "i": 403,
+  "pl": "Zamknij się!",
+  "start": 1901.94
+ },
+ {
+  "i": 404,
+  "pl": "Poznałam kogoś. Tak, nie wierzysz? Już niebawem się o tym przekonasz.",
+  "start": 1903.64
+ },
+ {
+  "i": 405,
+  "pl": "Ma metr dziewięćdziesiąt i czarny pas karate. Mam nadzieję, że wiesz, co to jest karate, bo to jak licencja na zabijanie.",
+  "start": 1912.06
+ },
+ {
+  "i": 406,
+  "pl": "On zna karate.",
+  "start": 1920.13
+ },
+ {
+  "i": 407,
+  "pl": "Ja znam jego i znam twój adres oraz adresy twojej rodziny, kumpli i znajomych.",
+  "start": 1924.43
+ },
+ {
+  "i": 408,
+  "pl": "Jeśli pieniądze na nasze dziecko za ten miesiąc i wszystkie zaległe miesiące nie będą leżeć jutro na moim stole, na którym właśnie siedzę, mój dobry znajomy odwiedzi cię i grzecznie poprosi, żebyś zaczął zachowywać się nieco bardziej rozsądnie.",
+  "start": 1931.3
+ },
+ {
+  "i": 409,
+  "pl": "No, no to pa!",
+  "start": 1952.0
+ },
+ {
+  "i": 410,
+  "pl": "Tak, mama już do ciebie idzie! Tak, idzie!",
+  "start": 1961.07
+ },
+ {
+  "i": 411,
+  "pl": "A święty Mikołaj coś zostawił. Mój stary zegarek.",
+  "start": 1971.44
+ },
+ {
+  "i": 412,
+  "pl": "Tak idę, kochanie. No już śpij. Tak. Mama już tu jest. Tu, tu, tu.",
+  "start": 1976.31
+ },
+ {
+  "i": 413,
+  "pl": "Teatr Polskiego Radia. Magdalena Drab. Uprzejmie napadam. Wystąpili: Samotna Matka — Agnieszka Więdłocha. Zbir — Antoni Pawlicki. Muzyka: Szymon Burnos. Reżyseria dźwięku: Andrzej Brzoska. Realizacja nagrania: Maciek Mucha, Paweł Lipiec. Kierownictwo produkcji: Beata Jankowska.",
+  "start": 2004.55
+ },
+ {
+  "i": 414,
+  "pl": "Reżyseria: Julia Mark.",
+  "start": 2036.77
+ }
+];
+
+/* ===================================================================== */
+/* 2. STATE                                                             */
+/* ===================================================================== */
+const audio = document.getElementById("audio");
+const rowsEl = document.getElementById("rows");
+const outEl = document.getElementById("out");
+const nowEl = document.getElementById("tnow");
+const durEl = document.getElementById("tdur");
+const counterEl = document.getElementById("counter");
+const seekEl = document.getElementById("seek");
+const playBtn = document.getElementById("play");
+const toastEl = document.getElementById("toast");
+
+const stamps = SECTIONS.map((s) => (s.start == null ? null : Number(s.start)));
+const history = [];
+let cursor = 0;          // row that receives the next Space press
+let raf = 0;
+
+const fmt = (s, tenths) => {
+  if (!isFinite(s)) s = 0;
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return m + ":" + (tenths ? sec.toFixed(1).padStart(4, "0") : String(Math.floor(sec)).padStart(2, "0"));
+};
+const fmt2 = (s) => (s == null ? "—" : s.toFixed(2) + "s");
+const preview = (t, n = 46) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+const firstWords = (t, n = 6) => t.split(/\s+/).slice(0, n).join(" ");
+
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+}
+
+/* ===================================================================== */
+/* 3. RENDER                                                            */
+/* ===================================================================== */
+function render() {
+  rowsEl.textContent = "";
+  SECTIONS.forEach((s, i) => {
+    const li = document.createElement("li");
+    li.className = "row" + (i === cursor ? " active" : "") + (stamps[i] == null ? " empty" : "");
+    li.dataset.i = String(i);
+
+    const idx = document.createElement("span");
+    idx.className = "idx";
+    idx.textContent = String(i + 1);
+
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    txt.textContent = preview(s.pl);
+    txt.title = s.pl;
+
+    const val = document.createElement("span");
+    val.className = "val";
+    val.textContent = fmt2(stamps[i]);
+
+    const inp = document.createElement("input");
+    inp.className = "t";
+    inp.type = "number";
+    inp.step = "0.01";
+    inp.min = "0";
+    inp.value = stamps[i] == null ? "" : stamps[i].toFixed(2);
+    inp.setAttribute("aria-label", "start time for section " + (i + 1));
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("change", () => {
+      const v = parseFloat(inp.value);
+      pushHistory(i);
+      stamps[i] = isFinite(v) ? Math.max(0, v) : null;
+      render();
+      updateOutput();
+    });
+
+    const stamp = document.createElement("button");
+    stamp.type = "button";
+    stamp.className = "stamp";
+    stamp.textContent = "⏺";
+    stamp.title = "Stamp the playhead into this row";
+    stamp.addEventListener("click", (e) => { e.stopPropagation(); stampRow(i); });
+
+    li.append(idx, txt, val, inp, stamp);
+    li.addEventListener("click", () => { cursor = i; seekTo(stamps[i]); render(); });
+    rowsEl.appendChild(li);
+  });
+  counterEl.textContent = stamps.filter((v) => v != null).length;
+}
+
+function seekTo(t) {
+  if (t == null) return;
+  if (audio.readyState >= 1) audio.currentTime = Math.max(0, t);
+}
+
+/* ===================================================================== */
+/* 4. STAMPING                                                          */
+/* ===================================================================== */
+function pushHistory(i) {
+  history.push({ i, prev: stamps[i] });
+  if (history.length > 200) history.shift();
+}
+
+function stampRow(i) {
+  if (audio.readyState < 1) { toast("Audio not loaded"); return; }
+  pushHistory(i);
+  stamps[i] = Math.round(audio.currentTime * 100) / 100;
+  cursor = Math.min(SECTIONS.length - 1, i + 1);
+  render();
+  updateOutput();
+  const active = rowsEl.querySelector('li.row.active');
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+function undo() {
+  const last = history.pop();
+  if (!last) { toast("Nothing to undo"); return; }
+  stamps[last.i] = last.prev;
+  cursor = last.i;
+  render();
+  updateOutput();
+  toast("Undone row " + (last.i + 1));
+}
+
+/* ===================================================================== */
+/* 5. OUTPUT                                                            */
+/* ===================================================================== */
+function updateOutput() {
+  const width = String(SECTIONS.length - 1).length;
+  const lines = ["const AUDIO_TIMES = ["];
+  stamps.forEach((t, i) => {
+    const value = t == null ? "null" : t.toFixed(2);
+    lines.push(`  ${(value + ",").padEnd(8)} // [${String(i).padStart(width)}] "${firstWords(SECTIONS[i].pl)}…"`);
+  });
+  lines.push("];");
+  outEl.textContent = lines.join("\n");
+}
+
+/* ===================================================================== */
+/* 6. TRANSPORT                                                         */
+/* ===================================================================== */
+function refreshPlayLabel() {
+  playBtn.textContent = audio.paused ? "▶ Play" : "⏸ Pause";
+}
+
+function tick() {
+  if (audio.paused) return;
+  nowEl.textContent = fmt(audio.currentTime, true);
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    seekEl.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+playBtn.addEventListener("click", () => {
+  if (audio.paused) audio.play().catch(() => toast("Cannot play — load the MP3 first"));
+  else audio.pause();
+});
+audio.addEventListener("play", () => { refreshPlayLabel(); tick(); });
+audio.addEventListener("pause", () => { refreshPlayLabel(); cancelAnimationFrame(raf); nowEl.textContent = fmt(audio.currentTime, true); });
+audio.addEventListener("ended", refreshPlayLabel);
+
+audio.addEventListener("loadedmetadata", () => { durEl.textContent = fmt(audio.duration); });
+
+seekEl.addEventListener("input", () => {
+  if (!isFinite(audio.duration)) return;
+  audio.currentTime = (Number(seekEl.value) / 1000) * audio.duration;
+  nowEl.textContent = fmt(audio.currentTime, true);
+});
+
+document.getElementById("file").addEventListener("change", (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (f) { audio.src = URL.createObjectURL(f); audio.load(); toast("Loaded " + f.name); }
+});
+
+document.getElementById("undo").addEventListener("click", undo);
+document.getElementById("markNext").addEventListener("click", () => stampRow(cursor));
+document.getElementById("clear").addEventListener("click", () => {
+  if (!confirm("Clear every timestamp?")) return;
+  stamps.forEach((_, i) => (stamps[i] = null));
+  history.length = 0;
+  cursor = 0;
+  render();
+  updateOutput();
+});
+
+document.getElementById("copy").addEventListener("click", async () => {
+  const text = outEl.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied AUDIO_TIMES");
+  } catch (e) {
+    // file:// fallback
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); toast("Copied AUDIO_TIMES"); }
+    catch (e2) { toast("Select the array and copy manually"); }
+    ta.remove();
+  }
+});
+
+document.getElementById("download").addEventListener("click", () => {
+  const blob = new Blob([outEl.textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "audio-times.js";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+/* --- theme ------------------------------------------------------------ */
+const themeBtn = document.getElementById("theme");
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  themeBtn.textContent = t === "dark" ? "☀️" : "🌙";
+  localStorage.setItem("helper.theme", t);
+}
+themeBtn.addEventListener("click", () =>
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+/* --- keyboard --------------------------------------------------------- */
+document.addEventListener("keydown", (ev) => {
+  const tag = (ev.target.tagName || "").toLowerCase();
+  if (tag === "input" && ev.target.type !== "range") return;
+  if (tag === "select" || tag === "textarea") return;
+
+  if (ev.code === "Space") {
+    ev.preventDefault();                 // never scroll the page
+    if (audio.paused) { playBtn.click(); return; }
+    stampRow(cursor);                    // playing -> tap on every boundary
+  } else if (ev.key === "Backspace") {
+    ev.preventDefault();
+    undo();
+  } else if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    cursor = Math.min(SECTIONS.length - 1, cursor + 1);
+    render();
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    cursor = Math.max(0, cursor - 1);
+    render();
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    seekTo(stamps[cursor]);
+    audio.play().catch(() => {});
+  } else if (ev.key === "p" || ev.key === "P") {
+    ev.preventDefault();
+    playBtn.click();
+  }
+});
+
+/* --- boot ------------------------------------------------------------- */
+applyTheme(localStorage.getItem("helper.theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+render();
+updateOutput();
+refreshPlayLabel();
+</script>
+</body>
+</html>

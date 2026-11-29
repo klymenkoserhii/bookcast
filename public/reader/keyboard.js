@@ -1,5 +1,6 @@
 let focusIndex = 0;
 document.addEventListener("keydown", (ev) => {
+  if (ev.target.closest?.("dialog[open], .dictionary-add, .dictionary-open")) return;
   const tag = (ev.target.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;

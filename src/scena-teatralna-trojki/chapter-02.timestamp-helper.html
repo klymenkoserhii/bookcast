@@ -1,0 +1,1223 @@
+<!doctype html>
+<!--
+  ==========================================================================
+  timestamp-helper.html — manual boundary stamping (standalone)
+  ··········································································
+  Use this when align_audio.py got a boundary wrong, or to build timestamps
+  by ear for a chapter you have not run ASR on.
+
+  HOW IT WORKS
+  1. Open this file next to ../../public/scena-teatralna-trojki/audio/chapter-02.webm (or use "Load MP3…").
+  2. Press  ▶ Play  (or the P key).
+  3. At the exact moment each Polish section STARTS, press  SPACE.
+     The stamp lands on the highlighted row and the cursor moves to the
+     next row automatically — so you just follow the recording and tap.
+  4. SPACE again = play/pause.  BACKSPACE = undo last stamp.  ↑/↓ = move row.
+  5. Copy the generated `const AUDIO_TIMES = [...]` block into
+     chapter-02.html (section 2), replacing the old array. That is all.
+
+  Rows are pre-filled with the current AUDIO_TIMES, so you only need to
+  correct the ones that are off. Times are in seconds, editable by hand.
+  ==========================================================================
+-->
+<html lang="pl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scena Teatralna Trójki · Niebo nad lotniskiem — timestamp helper</title>
+<style>
+  :root {
+    --bg:#fbfaf7; --surface:#fff; --ink:#15140f; --ink-soft:#3d3a33; --muted:#7c766c;
+    --line:#e5e0d6; --line-strong:#d3ccbe; --accent:#2c6e4f; --accent-soft:#e6f1ea;
+    --accent-ink:#fff; --warn:#b4541f; --warn-soft:#fdf0ea; --shadow:0 1px 2px rgba(24,20,10,.05),0 6px 18px rgba(24,20,10,.04);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --serif: "Iowan Old Style", Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  html[data-theme="dark"] {
+    --bg:#12120f; --surface:#1b1a16; --ink:#f2efe6; --ink-soft:#d6d1c4; --muted:#9a9486;
+    --line:#2b2924; --line-strong:#3b3831; --accent:#7fc9a2; --accent-soft:#1e2b23;
+    --accent-ink:#10231a; --warn:#e0a07c; --warn-soft:#2a1a14;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.28);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;font-size:15px}
+
+  header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 90%,transparent);
+         backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .hrow{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+  h1{font-family:var(--serif);font-size:1rem;margin:0;flex:1 1 220px;font-weight:600}
+  h1 small{display:block;font-family:var(--sans);font-size:.7rem;color:var(--muted);font-weight:400}
+
+  .transport{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  button{font:inherit;font-size:.8rem;padding:6px 11px;border-radius:999px;border:1px solid var(--line);
+         background:var(--surface);color:var(--ink-soft);cursor:pointer;white-space:nowrap}
+  button:hover{border-color:var(--line-strong)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  button.ghost{background:transparent}
+  button.danger{color:var(--warn);border-color:var(--line)}
+  .time{font-family:var(--mono);font-size:1.5rem;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .time small{font-size:.75rem;color:var(--muted);letter-spacing:0}
+
+  main{max-width:1080px;margin:0 auto;padding:14px 16px 120px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .panel h2{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+            margin:0;padding:12px 14px 8px;font-weight:600}
+
+  .seek{width:100%;accent-color:var(--accent);margin:0;padding:0 14px 10px;cursor:pointer}
+  .bar{padding:0 14px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  ol.rows{list-style:none;margin:0;padding:0 6px 10px;max-height:62vh;overflow:auto}
+  li.row{display:flex;gap:10px;align-items:center;padding:7px 8px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  li.row:hover{background:color-mix(in srgb,var(--accent-soft) 55%,transparent)}
+  li.row.active{border-color:var(--accent);background:var(--accent-soft)}
+  li.row.empty .val{color:var(--warn)}
+  .idx{font-family:var(--mono);font-size:.7rem;color:var(--muted);width:26px;flex:none;text-align:right}
+  .txt{flex:1;min-width:0;font-size:.82rem;color:var(--ink-soft);
+       white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .val{font-family:var(--mono);font-size:.78rem;width:62px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
+  input.t{font-family:var(--mono);font-size:.76rem;width:72px;flex:none;text-align:right;
+          padding:3px 5px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+  .stamp{font-size:.7rem;padding:2px 7px;flex:none}
+
+  pre#out{margin:0;padding:10px 12px 14px;font-family:var(--mono);font-size:.68rem;line-height:1.5;
+          max-height:44vh;overflow:auto;white-space:pre;color:var(--ink-soft);
+          border-top:1px solid var(--line);background:var(--bg);border-radius:0 0 14px 14px}
+  .hint{font-size:.75rem;color:var(--muted);margin:0;padding:0 14px 12px}
+  kbd{font-family:var(--mono);font-size:.7rem;padding:1px 5px;border:1px solid var(--line-strong);
+      border-radius:5px;background:var(--bg-soft,#f4f1ea)}
+  .flash{animation:flash .45s ease}
+  @keyframes flash{0%{background:var(--accent-soft)}100%{background:transparent}}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;background:var(--ink);color:var(--bg);
+         padding:8px 14px;border-radius:999px;font-size:.8rem;opacity:0;pointer-events:none;transition:opacity .25s}
+  .toast.show{opacity:.94}
+  .file{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;color:var(--muted)}
+  .file input{font-size:.72rem;max-width:180px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hrow">
+    <h1>Timestamp helper<small>Scena Teatralna Trójki · Niebo nad lotniskiem · tap <kbd>Space</kbd> at every PL section start</small></h1>
+    <div class="transport">
+      <button id="play" class="primary" type="button">▶ Play</button>
+      <span class="time"><span id="tnow">0:00.0</span> <small>/ <span id="tdur">0:00</span></small></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Sections — <span id="counter">0</span> stamped</h2>
+    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+    <div class="bar">
+      <button id="undo" class="ghost" type="button" title="Backspace">↩ Undo</button>
+      <button id="markNext" type="button" title="Space">⟵ Stamp here</button>
+      <button id="clear" class="ghost danger" type="button">Clear all</button>
+      <label class="file">MP3 <input id="file" type="file" accept="audio/*"></label>
+    </div>
+    <ol class="rows" id="rows"></ol>
+  </section>
+
+  <section class="panel">
+    <h2>Generated array</h2>
+    <p class="hint">
+      <kbd>Space</kbd> stamp · <kbd>P</kbd> play/pause · <kbd>↑↓</kbd> row ·
+      <kbd>Enter</kbd> seek to row · <kbd>Backspace</kbd> undo
+    </p>
+    <div class="bar">
+      <button id="copy" class="primary" type="button">Copy</button>
+      <button id="download" type="button">Download .js</button>
+      <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">🌙</button>
+    </div>
+    <pre id="out"></pre>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<audio id="audio" src="../../public/scena-teatralna-trojki/audio/chapter-02.webm" preload="metadata"></audio>
+
+<script>
+"use strict";
+
+/* ===================================================================== */
+/* 1. DATA — sections from the same Markdown (start = current values)    */
+/* ===================================================================== */
+const SECTIONS = [
+ {
+  "i": 0,
+  "pl": "Ryszard Wójtowicz. „Niebo nad lotniskiem”. Reżyseria: Katarzyna Łęcka.",
+  "start": 1.13
+ },
+ {
+  "i": 1,
+  "pl": "Na lotnisko! Jak to na jakie? Nie wiem, nie pamiętam. Wie pan, jak się nazywa to lotnisko u was? Ja miałem 35 prac studentów do sprawdzenia, mam jeszcze neurotycznego psa, który mi wymiotuje, jak widzi spakowaną walizkę.",
+  "start": 29.67
+ },
+ {
+  "i": 2,
+  "pl": "No to niech pan jedzie, bo to, wie pan, będzie jakaś katastrofa. Ja muszę być za półtorej godziny w Palermo. Niech pan jedzie, błagam pana.",
+  "start": 44.12
+ },
+ {
+  "i": 3,
+  "pl": "Wstałem rano: kawka, checklista, paszporcik leży, wszystko przygotowane. No i myślę sobie, no nie, no to jest ta chwila, jeszcze mam czas.",
+  "start": 51.86
+ },
+ {
+  "i": 4,
+  "pl": "Pójdę sobie na balkon, zapalę tego papieroska i no i wtedy to się stało, ten znak. Zapaliłem odwrotnie.",
+  "start": 59.76
+ },
+ {
+  "i": 5,
+  "pl": "Po prostu katastrofa, nagle te trzy ptaszki wleciały w szybę. Myślę sobie, matko, co się dzieje, jakaś katastrofa. A nie, no, odleciały na szczęście.",
+  "start": 70.58
+ },
+ {
+  "i": 6,
+  "pl": "No, ja wracam po tę walizkę, chcę otworzyć. Zamknięta, totalnie zamknięta, jak na złość. Otworzyłem, zerwałem, no, zapakowałem i lecę, lecę na dół, do windy, a ta — stan filozoficzny — stoi po prostu.",
+  "start": 79.38
+ },
+ {
+  "i": 7,
+  "pl": "Walizkę i psa pod pachę i do sąsiada na pierwsze z jedenastego, pieszo, oddać klucze i psa. No, bierze i mi nagle opowiada o kalarepie.",
+  "start": 95.14
+ },
+ {
+  "i": 8,
+  "pl": "Ja mówię: „Panie, nie zdążyłem”. On mi tłumaczy, że Antoni, ten z kiosku tam na dole, że on ma lepszą kalarepę niż pan Michał.",
+  "start": 104.62
+ },
+ {
+  "i": 9,
+  "pl": "No nie zgadzam się absolutnie, awantura, ale dobra, mam dość, wybiegam. Pewnie pan pyta, dlaczego trzymam ten but. No, wybiegam po schodach i o, no masakra.",
+  "start": 113.18
+ },
+ {
+  "i": 10,
+  "pl": "But mi się rozkleił, lecę do monopolowego, może będzie jakaś Kropelka czy co. No dobra, mam, biorę, widzę taksówkę, wpadam. Mnie pyta, czy ja się nazywam Sabina.",
+  "start": 124.84
+ },
+ {
+  "i": 11,
+  "pl": "Mówiłem, Sabina, jedziemy. Mówi, nie nazywa się pan Sabina. Ja do niego, że musi mnie pan zawieść. Katastrofa, lotnisko i tak dalej.",
+  "start": 135.56
+ },
+ {
+  "i": 12,
+  "pl": "Nic. Dowcipnik. Mówię: „Zapłacę gotówką dwa razy”. Nic. Mówię, wie pan co? Nauczę pana stepować. No tu się podjarał.",
+  "start": 143.22
+ },
+ {
+  "i": 13,
+  "pl": "No i zaczyna jeździć. I kółko wokół bloku, no bo chyba czeka. No, jakiś sąsiad wyleciał. Mówi, co wy tak jeździcie w kółko?",
+  "start": 151.36
+ },
+ {
+  "i": 14,
+  "pl": "Ja mówię, panie człowieku, katastrofa. W Palermo narzeczona. No, kolacja, ja muszę dojechać. Mówi: „Wsiadaj pan”, i zaczyna mi: Haluksy, żona i te wszystkie historie.",
+  "start": 158.5
+ },
+ {
+  "i": 15,
+  "pl": "„Ja panu coś zaśpiewam, żeby pana rozweselić, nie wiem, czy pan wie, no, ja jestem słynny, śpiewający”. No i tam, na zakręcie takim słynnym, jak przyładował w drzewo, wyskakuje, no i wtedy złapałem pana.",
+  "start": 170.68
+ },
+ {
+  "i": 16,
+  "pl": "No, panie, no, jedź pan, bo katastrofa. Ja się boję, że ten znak… ja nie wiem, ja nie wiem, czy to dobrze, że ja w ogóle wyszedłem z domu.",
+  "start": 183.94
+ },
+ {
+  "i": 17,
+  "pl": "Mamuś, mamuś, to nie jest tak też, że ja jakoś tak bardzo chcę być wcześniej na lotnisku, wiesz? Pięć godzin wcześniej na lotnisku muszę być. To jest takie minimum, żebym nie wychodził ze swojej strefy komfortu.",
+  "start": 208.9
+ },
+ {
+  "i": 18,
+  "pl": "Wszyscy powinni przychodzić pięć godzin wcześniej na lotnisko. Wtedy nie byłoby takiego chaosu.",
+  "start": 218.88
+ },
+ {
+  "i": 19,
+  "pl": "Ach, właśnie, tablica odlotów, tak, sprawdziłem ją, sprawdziłem. Jest gate, patrzę, ten sam, patrzę dalej. No, nie zmienia się. Dalej patrzę. No, ten sam. To wpijam się wzrokiem.",
+  "start": 223.98
+ },
+ {
+  "i": 20,
+  "pl": "Przeszedłem kontrolę bezpieczeństwa. Idę, nic nie pika, nic nie na czerwono. No to wchodzę. Udało się.",
+  "start": 243.1
+ },
+ {
+  "i": 21,
+  "pl": "Tak, widzę pana kontrolera, mówię do niego: „Miej dobry dzień”. A co, niech ma. Pracuje tu tyle czasu. Tak że udało się, sukces. No, teraz mam pięć godzin.",
+  "start": 252.36
+ },
+ {
+  "i": 22,
+  "pl": "Wyciągam butelkę na wodę. Idę wlać tę darmową. Tak, bo zaoszczędzę wtedy przyrodzie 973. butelkę plastikową.",
+  "start": 266.24
+ },
+ {
+  "i": 23,
+  "pl": "I kiedy tak zadowolony zakręcam korek To widzę, że nagle ludzie zaczynają jakoś biegać latać, panikować. O co chodzi, sobie myślę. Co, tak byście sobie teraz przypomnieli, że wy na wakacje lecicie?",
+  "start": 278.12
+ },
+ {
+  "i": 24,
+  "pl": "No ale spokojnie siedzę. Nic nie mówię, nie oceniam. Nie oceniam. Ale siedzę dalej.",
+  "start": 286.94
+ },
+ {
+  "i": 25,
+  "pl": "Pięć godzin lotu do Palermo, w którym będę siedemdziesiąt dwie godziny. Siedemdziesiąt dwie godziny. A wiecie, że ja odwiedzę więcej niż inni przez miesiąc?",
+  "start": 294.84
+ },
+ {
+  "i": 26,
+  "pl": "Wiecie dlaczego? Bo mam zrobiony plan. Inni nie mają, a ja mam. No, zobaczę bardzo dużo. I wszystko będzie tak, jak sobie wyobrażałem.",
+  "start": 306.63
+ },
+ {
+  "i": 27,
+  "pl": "Jeszcze tylko sobie zapalę Kolejnego, ostatniego papieroska w moim życiu I kończę.",
+  "start": 316.25
+ },
+ {
+  "i": 28,
+  "pl": "Mamuś, kończę powoli, bo jakoś, wiesz, nie chcę, żeby los albo wszechświat zobaczył, że palę papierosa. Jeszcze mi zmieni ten gate na jakiś inny przez chwilę nieuwagi i dopiero wtedy będzie tragedia, jak mi go zmieni.",
+  "start": 322.89
+ },
+ {
+  "i": 29,
+  "pl": "Ja do Palermo, a pani? Trzymam panią za słowo.",
+  "start": 373.08
+ },
+ {
+  "i": 30,
+  "pl": "Bo ja mogę, no, ja mogę, mogę do Paryża, mogę do Rzymu, Sztokholmu, no ja mogę Palermo, na Bari, Chalkidiki, Palermo, albo i nie, i w ogóle mogę nie lecieć, i też będzie dobrze, jak nie polecę. No ale jednak wolałbym lecieć.",
+  "start": 381.95
+ },
+ {
+  "i": 31,
+  "pl": "Jakoś w domu mi ostatnio tak za pusto, za cicho. Widzi pani, ja nie jestem jak ci inni za mną w kolejce. Mnie w ogóle nie interesuje, gdzie lecę, tylko że lecę.",
+  "start": 404.48
+ },
+ {
+  "i": 32,
+  "pl": "A wie pani, jaki jest najlepszy moment? Najlepszy moment to jest taki, jak drzwi samolotu się zamykają. Silnik pracuje, samolot startuje.",
+  "start": 424.27
+ },
+ {
+  "i": 33,
+  "pl": "A ja siedzę w fotelu pomiędzy łokciami pasażerów oczywiście też, ale gdzieś pomiędzy początkiem a jakimś końcem, gdzieś między punktem wyjścia a celem. Po prostu w powietrzu.",
+  "start": 434.57
+ },
+ {
+  "i": 34,
+  "pl": "On zawsze mówił, że ja jestem taki z głową w chmurach. A kiedyś myślałem, że dobrze jest wiedzieć, dokąd się leci Że wie pani, cel, trasa, że pilot Jak to się mówi, destynacja.",
+  "start": 454.13
+ },
+ {
+  "i": 35,
+  "pl": "A potem się opowiada, gdzie to się było, co to się widziało, a co to się jadło, a ile się wypiło. A ja to, proszę pani, najbardziej lubię magnesy zbierać na lodówkę.",
+  "start": 471.45
+ },
+ {
+  "i": 36,
+  "pl": "A najchętniej to kupowałbym takie magnesy z numerem lotu, którym lecę. Nie te takie, wie pani, ze stolicy, takie te tandetne z tym widoczkiem plaży, jakieś tam uliczki.",
+  "start": 485.75
+ },
+ {
+  "i": 37,
+  "pl": "A pocztówkę to też najchętniej wysłałbym z przestrzeni powietrznej. Może kiedyś takie będziecie sprzedawać, no nie wiadomo.",
+  "start": 496.71
+ },
+ {
+  "i": 38,
+  "pl": "No przecież nikt nie kupuje na pokładzie tych perfum, tych zegarków, szminek, ale taki magnes, no niech pani pomyśli. Taka pocztówka znad ziemi. No niech pani pomyśli o tym i powie komu trzeba tam na górze.",
+  "start": 507.27
+ },
+ {
+  "i": 39,
+  "pl": "Ale, że jak, w jakim celu? Aha, w jakim celu lecę to... A w jakim celu, to niech pani napisze i zaznaczy tam, że w turystycznym, jak już trzeba.",
+  "start": 528.42
+ },
+ {
+  "i": 40,
+  "pl": "Ale tak szczerze, między nami, to ja w ogóle doszedłem ostatnio tak z wiekiem, że ja to bardziej jestem, gdzieś bardziej jestem, jakby lepiej się czuję w powietrzu niż jak ląduję gdziekolwiek tam w jakimś celu.",
+  "start": 538.27
+ },
+ {
+  "i": 41,
+  "pl": "No wie pani, bo jak to, no bo ja się jako turysta nie identyfikuję. Ja się nie wpisuję w tę grupę społeczną, uwarunkowaną, na cel taką ukierunkowaną, bo ja coś pani powiem, ja na cel jestem już za stary.",
+  "start": 557.74
+ },
+ {
+  "i": 42,
+  "pl": "Ja wiem, ja wiem, to brzmi jakbym był jakiś taki niezdecydowany, ale ja po prostu uwielbiam latać, wie pani? Wie pani, ja widzę, że pani mnie rozumie. No to gdzie by pani poleciała, gdyby pani zależało tylko i wyłącznie na byciu pomiędzy?",
+  "start": 574.8
+ },
+ {
+  "i": 43,
+  "pl": "No ja oczywiście wiem, że ślad węglowy, że może powinienem ograniczać, że może wszyscy powinniśmy ograniczać, ale proszę pani, całe życie ograniczałem. Palenie ograniczałem, cukier ograniczałem, wydatki ograniczałem i ja teraz w końcu mogę sobie pozwolić. Ja sobie odbijam.",
+  "start": 592.68
+ },
+ {
+  "i": 44,
+  "pl": "Ja jestem, że tak powiem, proszę mi wybaczyć tę nachalną metaforę, wolny jak ptak. Nie mam bagażu rejestrowanego, mam tylko osobisty.",
+  "start": 613.37
+ },
+ {
+  "i": 45,
+  "pl": "Ale jak to opóźniony? Ale nie, to nawet może lepiej. Wie pani, to nawet może lepiej, bo mnie się w ogóle nigdzie nie spieszy. Na mnie już nikt nie czeka.",
+  "start": 626.89
+ },
+ {
+  "i": 46,
+  "pl": "A może sobie zapalę? Dawno nie paliłem.",
+  "start": 644.2
+ },
+ {
+  "i": 47,
+  "pl": "Na odwrót pan ma. Słucham? Papieros na odwrót. Filtr pan podpalił.",
+  "start": 666.33
+ },
+ {
+  "i": 48,
+  "pl": "O Boże, przepraszam, to pierwszy raz w życiu mi się takie coś przytrafiło. Przepraszam. Może nie ostatni.",
+  "start": 679.0
+ },
+ {
+  "i": 49,
+  "pl": "A co to w ogóle może znaczyć? Wierzy pan w znaki? W znaki? Średnio.",
+  "start": 689.1
+ },
+ {
+  "i": 50,
+  "pl": "Ja to bardziej wierzę w plan, a ja wierzę w znaki. Znaki są dla tych, którzy nie mają planu.",
+  "start": 700.15
+ },
+ {
+  "i": 51,
+  "pl": "A, czyli pan jest z tych, co przyjeżdżają na lot cztery godziny przed czasem? Cztery? No co pan? Pomyliłem się? Przynajmniej pięć. Aha.",
+  "start": 710.86
+ },
+ {
+  "i": 52,
+  "pl": "A przepraszam, przepraszam. Przepraszam, przepraszam pana bardzo, pana coś tak bawi?",
+  "start": 722.28
+ },
+ {
+  "i": 53,
+  "pl": "Trochę, trochę, ale nie, nie, przepraszam, właściwie to jest bardzo poważna sprawa, Że pan tak wcześniej na lot przyjeżdża, ale rozmawiał pan o tym z kimś kiedyś?",
+  "start": 733.78
+ },
+ {
+  "i": 54,
+  "pl": "Pan już chyba tam skończył swoje palenie, prawda? Przepraszam, pan o coś wspominał o znakach, może pan dokończyć? O, nie wiem czy pana przekonam. Proszę spróbować.",
+  "start": 749.7
+ },
+ {
+  "i": 55,
+  "pl": "Uwaga pasażerowie lotu numer taki i taki, kierunek taki i taki. Rozpoczynamy boarding pasażerów podróżujących lotem numer taki i taki. Prosimy o kierowanie się do bramki numer taki i taki.",
+  "start": 764.6
+ },
+ {
+  "i": 56,
+  "pl": "To do Palermo! Nie. Na pewno nie do Palermo! To nie do Palermo. Nie.",
+  "start": 782.08
+ },
+ {
+  "i": 57,
+  "pl": "Wracając do znaków. O ten, ten, ten, ten, ten papieros. Odpalony na odwrót. A to zdarza się. A, a? Mówił pan, że panu pierwszy raz się zdarzyło i mnie rano dziś też. Też?",
+  "start": 792.46
+ },
+ {
+  "i": 58,
+  "pl": "Tak, wstałem normalnie. Niby zwykły dzień: kawa, checklista, walizka, paszport na stole, pięć godzin do wylotu, wszystko policzone jak w zegarku. Ale chyba nie w tego pana zegarku, bo ten pan pięć godzin temu już po kontroli.",
+  "start": 809.45
+ },
+ {
+  "i": 59,
+  "pl": "Przepraszam bardzo, pan ma jakiś z tym problem? Nie, nie, ja nie mam żadnego problemu.",
+  "start": 823.85
+ },
+ {
+  "i": 60,
+  "pl": "Więc jak mówiłem, wszystko policzone jak w zegarku miałem akurat. Gdy pomyślałem, że jest całkiem dobry czas i może to chwila na papierosa na balkonie, wszystko zaczęło się sypać.",
+  "start": 827.71
+ },
+ {
+  "i": 61,
+  "pl": "Ptaki uderzyły w moje okno, walizka pękła, kierowca jeździł w kółko zamiast do celu. Może dlatego, że zapaliłem go na odwrót. A może dlatego, że po prostu pan jakoś tak za późno wstał, co? I wybrał pan kiepskie buty.",
+  "start": 840.07
+ },
+ {
+  "i": 62,
+  "pl": "Panowie, rozwalony but to symptom pecha. A może w ogóle nie powinien pan lecieć? A dokładnie to samo pomyślałem. No to czemu pan nie wrócił do domu? Muszę być dziś w Palermo. Oświadczam się.",
+  "start": 860.75
+ },
+ {
+  "i": 63,
+  "pl": "Uwaga pasażerowie lotu numer taki i taki, kierunek taki i taki. Prosimy o przygotowanie dokumentów podróży i udanie się do gejtu takiego i takiego.",
+  "start": 883.34
+ },
+ {
+  "i": 64,
+  "pl": "Słyszeliście? Ten będzie do Palermo. Na pewno nie. Nie, nie. Nie, jednak nie jest do Palermo. Nie.",
+  "start": 896.42
+ },
+ {
+  "i": 65,
+  "pl": "No dobrze. A może... Może pan nie powinien się dziś oświadczać? A wie pan, że dokładnie to samo sobie pomyślałem. A? Tak.",
+  "start": 907.78
+ },
+ {
+  "i": 66,
+  "pl": "No kiedy zobaczyłem, że lot opóźniony, pomyślałem, że jednak może to znak. I zdążę, że skończyła się seria nieszczęśliwych przypadków za dużo jak na jeden dzień, więc przez większość życia ja kierowałem się logiką i nie wychodziłem na tym dobrze.",
+  "start": 918.58
+ },
+ {
+  "i": 67,
+  "pl": "To wczoraj skończyłem 50 lat i myślę sobie, że teraz będę kierować się tą intuicją.",
+  "start": 934.97
+ },
+ {
+  "i": 68,
+  "pl": "Aha, czyli pan leci. Teraz to już sam nie wiem. Ale to dlaczego? No, zobaczyłem, jak ten pan odpala z drugiej strony papierosa.",
+  "start": 941.27
+ },
+ {
+  "i": 69,
+  "pl": "Uwaga, pasażerowie, lot numer taki i taki, kierunek taki i taki.",
+  "start": 950.21
+ },
+ {
+  "i": 70,
+  "pl": "Słyszę, że to będzie pewnie... Tak, tak, słyszeliśmy, to nie jest dźwiękoszczelna kabina. Głos się urwał, znaczy, że nieważne. Panowie, panowie, myślicie, że powinienem lecieć?",
+  "start": 957.21
+ },
+ {
+  "i": 71,
+  "pl": "Chciałbym sobie móc zadawać takie pytania, ale ja proszę pana, ja to mam plan.",
+  "start": 972.15
+ },
+ {
+  "i": 72,
+  "pl": "Proszę pana, plany się zmieniają, proszę pana, wie pan ile ja miałem planów, proszę pana, ja miałem, a skąd pan może wiedzieć w ogóle ile ja miałem planów, proszę pana, ja miałem, trzy miałem planów.",
+  "start": 982.09
+ },
+ {
+  "i": 73,
+  "pl": "Trzy. Trzy. Mieć dobry związek, dwie córki i sklep z modelami samolotów. I co? I... Wszystko mi się udało. No i teraz nie mam już żadnych planów.",
+  "start": 996.27
+ },
+ {
+  "i": 74,
+  "pl": "A jednak jeden pan ma. Tak? A jaki? Palermo. Proszę pana, to nie jest plan, tylko pretekst, widzimisię.",
+  "start": 1018.44
+ },
+ {
+  "i": 75,
+  "pl": "Ja jestem w tej sytuacji, że ja mógłbym wsiąść do jakiegokolwiek samolotu. To dlaczego pan nie wsiada? Bo do Palermo najtaniej, proszę pana, zawsze latam do Palermo. I nie znudziło się panu. Latanie? Nigdy mi się nie znudziło.",
+  "start": 1032.43
+ },
+ {
+  "i": 76,
+  "pl": "A mam jeszcze trochę czasu do wylatania w tym życiu. I brak powodu, żeby siedzieć w domu. Nie no, nie wytrzymam, znowu pan odpala od filtra. Pan się nauczy palić albo to rzuci. To znak.",
+  "start": 1050.2
+ },
+ {
+  "i": 77,
+  "pl": "Przepraszam bardzo, ja naprawdę nie wiem, co się dzisiaj ze mną dzieje. No, nie, nie, nie ma przypadków. Nie, nie, nie ma przypadków. Nie ma przypadków, jak się ma plan.",
+  "start": 1064.83
+ },
+ {
+  "i": 78,
+  "pl": "A jaki jest pana plan i... No, przepraszam, że zapytam, ale dlaczego Włochy? Matka twierdzi, że ja muszę odpocząć.",
+  "start": 1072.97
+ },
+ {
+  "i": 79,
+  "pl": "W ogóle ostatni raz na wakacjach to ja byłem 853 dni temu. 853 dni, ale ja nie do końca, nie do końca jakoś czuję całe to odpoczywanie. Ja śpię dobrze, 8 godzin dziennie, żyję według zasad work-life balance.",
+  "start": 1081.68
+ },
+ {
+  "i": 80,
+  "pl": "Przepraszam, może pan powtórzy. Work-life balance. Przy czym słowo balance traktuję całkiem dosłownie, wie pan? Balans?",
+  "start": 1099.64
+ },
+ {
+  "i": 81,
+  "pl": "Ja uważam, że w balance musi być tyle samo relaksu, co pracy. Niczego mi nie brakuje, na pewno nie odpoczynku. Ja jestem absolutnie i nieustająco balance. Balance. Zrelaksowany.",
+  "start": 1108.16
+ },
+ {
+  "i": 82,
+  "pl": "Uwaga, pasażerowie lotu numer PX123 do Palermo. Ostatnie wezwanie dla pasażerów podróżujących lotem numer PL123 do Palermo. Prosimy o niezwłoczne udanie się do bramki numer B12.",
+  "start": 1124.87
+ },
+ {
+  "i": 83,
+  "pl": "To mój. Mój. To nasz. To jest znak. Wiem.",
+  "start": 1142.63
+ },
+ {
+  "i": 84,
+  "pl": "Wam, panowie, wam też duszno? Ja się duszę normalnie. Wy się też dusicie?",
+  "start": 1162.92
+ },
+ {
+  "i": 85,
+  "pl": "Przecież nie odlecą bez nas. Spokojnie, niech się pan wyluzuje. Dopalimy i polecimy.",
+  "start": 1173.1
+ },
+ {
+  "i": 86,
+  "pl": "No chyba jednak nie. Drzwi się zacięły. Duszę się. Ja się spóźnię. Spóźnię się, zaraz zemdleję.",
+  "start": 1190.14
+ },
+ {
+  "i": 87,
+  "pl": "Przecież nie takie rzeczy się nigdy w życiu nie zdarzały. Nagle się zdarzają. Ale nie ten, to następny.",
+  "start": 1198.58
+ },
+ {
+  "i": 88,
+  "pl": "No nie, najpierw but Potem sąsiad z wykładem o kalarepie, taksówkarz jeżdżący w kółko, kierowca z haluksami, pęknięta walizka, a teraz to. Nie no. Nie lecę, nie lecę, nie oświadczam się, nie. Teraz to już na pewno zostanę, zostanę sam. Jak nie ta, to następne.",
+  "start": 1205.67
+ },
+ {
+  "i": 89,
+  "pl": "Przestanę, przestanę palić. Pan też niech przestanie palić. To jest za dużo dymu, a ja się duszę. Tak, a pan ponoć jest zrelaksowany, pan mówił balans. Ja jestem zrelaksowany. Ja jestem, proszę pana, nieustająco zrelaksowany.",
+  "start": 1233.95
+ },
+ {
+  "i": 90,
+  "pl": "Przepraszam, przepraszam was! Przepraszam państwa! Czy ktoś może otworzyć te drzwi? Przepraszam!",
+  "start": 1251.21
+ },
+ {
+  "i": 91,
+  "pl": "A niech pan tak nie macha tymi rękami, bo tlen się nam szybciej skończy!",
+  "start": 1256.13
+ },
+ {
+  "i": 92,
+  "pl": "Panowie, a może to jednak znak, że powinienem olać poprzednie znaki i nie lecieć? Jeżeli plus i plus daje minus, to może dwa znaki pod rząd nie znaczą nic, hmm?",
+  "start": 1264.94
+ },
+ {
+  "i": 93,
+  "pl": "Ja nie mogę tego słuchać, mnie się od razu palić od nich chce, jak tego słucham. To słuchaj mnie pan: to, co się teraz dzieje, to nie jest żaden film.",
+  "start": 1278.32
+ },
+ {
+  "i": 94,
+  "pl": "Tu nie ma znaków, znaków, co anulują znaki poprzednie, a pan nie jest żadnym bohaterem, który musi udowodnić, że da radę. Niech pan sobie odpuści, to nie jest pański dzień.",
+  "start": 1290.36
+ },
+ {
+  "i": 95,
+  "pl": "Ja muszę na wakacje. Ja już się tak zestresowałem, że ja cholernie potrzebuję tych wakacji. Wcześniej może ich nie potrzebowałem, ale panowie, ja teraz ich potrzebuję.",
+  "start": 1301.68
+ },
+ {
+  "i": 96,
+  "pl": "No dobra, dobra, dobra, dobra, pojadę do Palermo, ale się nie oświadczę. Nie, nie dziś. No przecież ja, ja mogę być niegotowy, no to, to może być dla mnie za dużo.",
+  "start": 1310.24
+ },
+ {
+  "i": 97,
+  "pl": "Uwaga pasażerowie. Cicho bądź! Nie no, nie ty, ty gadaj! Gadaj! Proszę, mów coś.",
+  "start": 1327.42
+ },
+ {
+  "i": 98,
+  "pl": "Dobrze. To jest ostatnie wezwanie dla pasażerów lotu numer PN123 do Palermo. Prosimy pasażerów: pan taki i taki, pan taki i taki oraz pan taki i taki o niezwłoczne zgłoszenie się do bramki numer B12. Bramka zostanie zamknięta za kilka minut.",
+  "start": 1335.1
+ },
+ {
+  "i": 99,
+  "pl": "Dobrze. Panowie, przesuńcie się! Rozpieprzam te drzwi! I to jest ten pański plan, tak? Plan, proszę pana, to jest odpoczynek. I już nikt mi go nie popsuje.",
+  "start": 1359.11
+ },
+ {
+  "i": 100,
+  "pl": "Ja będę, proszę pana, odpoczywał. Będę odpoczywał tak, jak jeszcze nigdy nie odpoczywałem. Będę odpoczywał bezczelnie. I nawet nie będę patrzył na zegarek. Nie będę patrzył na zegarek, jak będę odpoczywał.",
+  "start": 1370.05
+ },
+ {
+  "i": 101,
+  "pl": "Będę ciągle leżał. A jak mi się znudzi leżenie, to będę leżał jeszcze dłużej. A inni będą patrzeć, jak ja leżę, będą sobie myśleć: „O matko, ale bym tak poleżał, jak on tu leży”.",
+  "start": 1385.89
+ },
+ {
+  "i": 102,
+  "pl": "A ja będę leżał dalej i będę się pławił w tym ich wzroku, pełnym zazdrości i może pogardy wobec mojego leżenia i nicnierobienia.",
+  "start": 1400.91
+ },
+ {
+  "i": 103,
+  "pl": "A ja będę miał to głęboko, panowie, gdzieś i będę dalej leżał, bo przecież się tak za dobrze bawię. Jestem tak zrelaksowany, jak nikt nigdy nie był na całej włoskiej ziemi, na całym globie. Jeszcze nikt tak zrelaksowany nie był.",
+  "start": 1411.91
+ },
+ {
+  "i": 104,
+  "pl": "Znowu. Zaraz. Panowie, nie jestem pewien, ale coś pika. Słyszycie? Słyszycie?",
+  "start": 1438.39
+ },
+ {
+  "i": 105,
+  "pl": "Ale to bardzo dobrze, że pika. Bardzo dobrze. Dobrze, że pika. A na czerwono? No. Miga. Miga. A jak miga i pika, to niedobrze.",
+  "start": 1449.97
+ },
+ {
+  "i": 106,
+  "pl": "Nie, nie, nie, nie, panowie. Jak pika i miga, to znaczy, że alarm, że za dużo dymu, więc samo się otworzy. Tak? A jeszcze się rozlało!",
+  "start": 1463.15
+ },
+ {
+  "i": 107,
+  "pl": "Pierwszy raz tak szybko biegnę! Prawą stroną, prawą stroną się biegnie, ignorancie! Pierwszy raz w życiu czuję, że się zgubiłem! Ostatni raz tak się spóźnę! Ostatni raz wchodzę w dyskusję z obcymi w palarni!",
+  "start": 1479.35
+ },
+ {
+  "i": 108,
+  "pl": "Ostatni raz palę na lotnisku i w ogóle, ten tego, rzucam! Ale ja ostatni raz pozwalam mojemu sercu tak walić! Cardio jest przereklamowane! Już nigdy nie założę tych butów! Już nigdy, nigdy nie będę taki zmęczony.",
+  "start": 1494.32
+ },
+ {
+  "i": 109,
+  "pl": "Biegnę, pod pachami… Pot jak kontynent. Biegnę, pocę się. Nigdy tak bardzo nie chciałem lecieć tanią linią lotniczą.",
+  "start": 1508.44
+ },
+ {
+  "i": 110,
+  "pl": "Rzucam się między turystów z Niemiec. Ramiona ludzi otaczają mnie, jakby chciały mnie powalić na łopatki. Uprawiam pasażerski wrestling tak brawurowo, że zapominam, o co walczę.",
+  "start": 1522.97
+ },
+ {
+  "i": 111,
+  "pl": "Ja już nigdy nie będę pięć godzin przed czasem. Może powinienem być pięć godzin przed czasem, jak tamten czasem. Sześć godzin będę! Może nawet sześć.",
+  "start": 1537.27
+ },
+ {
+  "i": 112,
+  "pl": "Wyciągam z kieszeni paszport, kartę pokładową, spróbuję zyskać na czasie. Wyciągam z kieszeni paszport, kartę pokładową, próbuję zyskać na czasie.",
+  "start": 1550.43
+ },
+ {
+  "i": 113,
+  "pl": "Patrz na gościa, tego z palarni, co mówi, że on wierzy w znaki. A ten sztywniak z palarni dogania mnie, więc wyprzedzam. A, biegnie, biegnie na równi ze mną ten gość z palarni.",
+  "start": 1560.03
+ },
+ {
+  "i": 114,
+  "pl": "Co, co jest? Wyprzedza mnie! Typie, to nie są zawody! Teraz ja wyprzedzam go! A, wyprzedzam sztywniaka ponownie! A, na zegarku tętno 200, ale go wyprzedzam! I nagle! Nie! Dzieje się coś dziwnego.",
+  "start": 1574.21
+ },
+ {
+  "i": 115,
+  "pl": "Choć już nie mam siły biec szybciej. Biegniemy ramię w ramię. A ludzie, ludzie nam ustępują. Pasażerowie stają w korytarzu, patrzą za nami, rękami machają. Jakaś kobieta podaje butelkę z wodą.",
+  "start": 1596.53
+ },
+ {
+  "i": 116,
+  "pl": "Dzieci piszczą. Tu mężczyzna patrzy z uznaniem. O, tłum wiwatuje, śpiewa. Czy to hymn polski? Nie znają naszych imion, ale wołają nas. Tak. Po swojemu.",
+  "start": 1615.99
+ },
+ {
+  "i": 117,
+  "pl": "Tłum szaleje. Tak, turyści mdleją z emocji. O, ktoś, ktoś, ktoś wachluje paszportem. Ha, ha, ha, niech mnie powachluje.",
+  "start": 1632.27
+ },
+ {
+  "i": 118,
+  "pl": "Biegniemy, biegniemy na tym dopingu, jakby nieśli nim. Rozstępują się przed nami jak morze, a na końcu tego morza — gate.",
+  "start": 1644.15
+ },
+ {
+  "i": 119,
+  "pl": "Kobieta przy bramce też nam kibicuje. To pewnie euforia, ale chwytam go za rękę. Poczułem jakąś potrzebę, żeby chwycić tamtego za rękę. I dobiegamy, a tłum się rozchodzi.",
+  "start": 1659.92
+ },
+ {
+  "i": 120,
+  "pl": "A my stajemy naprzeciwko siebie i wypowiadamy to samo pytanie, nie na głos, bo tchu nam brakuje. Obaj pytamy się siebie: gdzie jest ten trzeci, ten gość z palarni?",
+  "start": 1677.14
+ },
+ {
+  "i": 121,
+  "pl": "Chłopaku, chłopaku, po co sobie to robisz, no? Ty się nawet nie umiesz porządnie zaciągnąć. Wdech i wydech. Nie, tu nie chodzi o żaden mindfulness. Jeszcze raz. Wdech, przytrzymaj trochę.",
+  "start": 1696.48
+ },
+ {
+  "i": 122,
+  "pl": "Najciekawiej jest pomiędzy wdechem a wydechem. Tak jak najciekawiej jest między startem i tym, jak koła zderzają się z betonem. I między wschodem i zachodem. Dzień dobry, a dobranoc.",
+  "start": 1724.84
+ },
+ {
+  "i": 123,
+  "pl": "Ja nie lubiłem, jak mówił mi dzień dobry. Jak dobranoc mówił, też nie bardzo. Ale to było już pod koniec. Dopóki nie zobaczyliśmy tego dokumentu na Discovery. Zagadkowe życie dzikich ptaków.",
+  "start": 1739.46
+ },
+ {
+  "i": 124,
+  "pl": "O dzikich ptakach, co udają, że wszystko jest okej, jak nie jest. Szczególnie w chwili zagrożenia. On też tak mówił, wszystko jest okej, wszystko jest okej. A ja, a ja wierzyłem, że jest.",
+  "start": 1756.31
+ },
+ {
+  "i": 125,
+  "pl": "Ja wierzyłem, że jest, gdy ukrywał nastroszone pióra, brak czujności, wolniejszy lot, coraz słabsze reakcje. On wcześniej robił wdech i wydech tak, że myślałem, że nigdy nie przestanie.",
+  "start": 1771.39
+ },
+ {
+  "i": 126,
+  "pl": "Że zawsze będzie coś pomiędzy i że my też będziemy pomiędzy. A on, on tej jednej nocy po wschodzie, po zachodzie, po powiedzeniu mi dobranoc, zrobił ten jeden ostatni wydech i wdechu już nie. Mówię, wdech, wdech, wdech, no, wdech, no, zaciągnij się, zaciągnąłeś się.",
+  "start": 1786.64
+ },
+ {
+  "i": 127,
+  "pl": "Dobra, dobra, daj mi to, lepiej mi to daj, spalę za ciebie. Spaliłeś? Mogłeś jeszcze palić. Ale skończyłem. Co, czekamy?",
+  "start": 1829.21
+ },
+ {
+  "i": 128,
+  "pl": "Nie wiadomo na co. Nie wiadomo, czy wejdziemy. Overbooking. Czyli, że co? Overbooking, czyli źle rozdysponowali miejsca.",
+  "start": 1848.74
+ },
+ {
+  "i": 129,
+  "pl": "Nie, to amatorzy jak... No i nie ma już dla nas. Jest, ale jest jedno. No ale nas jest trójka. No to niech wybiorą. Sami musimy wybrać.",
+  "start": 1862.0
+ },
+ {
+  "i": 130,
+  "pl": "Tak, a na jakiej podstawie? Dla mnie wybór jest prosty. Ja byłem pierwszy. Nie, nie, nie, panowie, panowie, nie, nie. Ja mam najbardziej pilną sprawę. Panowie, ja powinienem lecieć.",
+  "start": 1872.88
+ },
+ {
+  "i": 131,
+  "pl": "Ja w życiu nie widziałem bardziej niechcących lecieć niż wy dwaj. No, last call. Dobra, który z nas wchodzi? Panowie…",
+  "start": 1884.72
+ },
+ {
+  "i": 132,
+  "pl": "Ja przeszedłem dziś więcej. Należy mi się. Ja, ja muszę odpocząć. Czy wy naprawdę nie widzicie, jak ja bardzo muszę odpocząć? Panowie, panowie, wszyscy albo nikt.",
+  "start": 1892.62
+ },
+ {
+  "i": 133,
+  "pl": "Ja przepraszam. Przepraszam bardzo. Proszę pani, rozmawialiśmy przy check-inie. Bardzo miło, bardzo miło, że pani pamięta. Nie, ja nie mówiłem poważnie, proszę pani. Oczywiście, że ważny jest kierunek.",
+  "start": 1904.78
+ },
+ {
+  "i": 134,
+  "pl": "No nie, nie mogę lecieć następnym. Widzi pani, ja po prostu nie mogę nie lecieć. Ja nie mogę być nigdzie indziej niż w powietrzu. Ja jeszcze nie jestem gotowy wylądować.",
+  "start": 1926.54
+ },
+ {
+  "i": 135,
+  "pl": "Przepraszam panią. Przepraszam, my się znamy. Proszę pani, ja też nie mogę czekać. Ja, proszę pani, miałem plan na ostatnie wakacje, jak byłem 853 dni temu. Wyobraża to sobie pani? Tyle dni bez odpoczynku.",
+  "start": 1944.25
+ },
+ {
+  "i": 136,
+  "pl": "No, cierpiała pani kiedyś na taki chroniczny brak odpoczynku? Nie cierpiała pani. To jest jednostka chorobowa. Na to się umiera. Pan podobno jest zrelaksowany. Work-life balance. Balance.",
+  "start": 1958.01
+ },
+ {
+  "i": 137,
+  "pl": "Proszę pani, niech mnie pani wpuści na pokład. Ja muszę… Ja chcę się dzisiaj oświadczyć.",
+  "start": 1973.38
+ },
+ {
+  "i": 138,
+  "pl": "Pani jest zaręczona? Tak? Tak. No, po ślubie? No, widzi pani. No, chyba pani widzi, do czego ja dążę.",
+  "start": 1980.98
+ },
+ {
+  "i": 139,
+  "pl": "To jest tak zwana sytuacja dziś albo nigdy, no. Może mogę panią jakoś przekonać. Myślała pani o stepowaniu?",
+  "start": 1990.98
+ },
+ {
+  "i": 140,
+  "pl": "Panie, nie mamy szans. On naprawdę umie stepować. Ale coś panu powiem, ja wcale nie chcę się oświadczyć. Nie, no. Oni mają za duży podręcznik.",
+  "start": 2011.86
+ },
+ {
+  "i": 141,
+  "pl": "Uwaga pasażerowie. Proszę o niezwłoczne zatrzymanie się. Powtarzam, gdziekolwiek idziecie, zatrzymajcie się. To nie są ćwiczenia. To nie jest też żadna wydumana metafora sprzeciwu wobec pędu, w którym wszyscy tkwimy. Tkwimy to tkwimy. Takie czasy.",
+  "start": 2024.95
+ },
+ {
+  "i": 142,
+  "pl": "To pewnie moje ostatnie chwile w pracy w centrum operacyjnym tego lotniska. Zaraz ktoś wyrwie mi z ręki mikrofon, więc do rzeczy.",
+  "start": 2044.77
+ },
+ {
+  "i": 143,
+  "pl": "Dziś planowany jest odstrzał całej rodziny ptaków, zamieszkujących od tygodnia płytę lotniska. Tu, na górze, twierdzą, że próbowali już wszystkiego, a ptaki nie ruszają się z miejsca.",
+  "start": 2055.12
+ },
+ {
+  "i": 144,
+  "pl": "Podobno nauczyły się ignorować dźwięki alarmowe, lasery i psy. Nie przeszkadza im brak źródeł pożywienia, ani brak stojącej wody. Nawet jeśli rozgryzły system, to nie są na tyle mądre, by nie wlecieć do silnika samolotu.",
+  "start": 2068.36
+ },
+ {
+  "i": 145,
+  "pl": "Dlatego zanim ktoś zaraz odbierze mi mikrofon, będę was, drodzy pasażerowie, namawiać, żebyście nie wsiadali do samolotów. Jeżeli nie musicie lecieć, nie lećcie. Ptaki w końcu odlecą i wy też. Wszystko w swoim czasie.",
+  "start": 2085.04
+ },
+ {
+  "i": 146,
+  "pl": "Co się właściwie dzieje? Nie wiem, ale kilka osób wychodzi z samolotu. Właśnie, czyli miejsca są.",
+  "start": 2107.33
+ },
+ {
+  "i": 147,
+  "pl": "Przejęli się ptakami, panowie. Ja myślę, nigdy ptakami nie... Ja może trochę, ale nie dziś. Zobaczcie, niewielu rezygnuje. Większość została. No, ale mimo wszystko coś jest nie tak. Ja pierwszy raz coś takiego widzę.",
+  "start": 2117.55
+ },
+ {
+  "i": 148,
+  "pl": "Chmara ptaków, a samolot zaraz ruszy No, nikt nie chce patrzeć, jak giną od kul, ale jak po czymś takim lecieć na wakacje? No, trochę się odechciewa tego relaksu, nie? A zresztą, czy ja tak naprawdę potrzebuję tego relaksu?",
+  "start": 2136.42
+ },
+ {
+  "i": 149,
+  "pl": "Ja, właśnie, panowie, ja myślę, że to jest znak Znak ostateczny, może poczekam, na wszelki wypadek zdążę pomyśleć Tak, a ja skoryguję plan. A ja może jeszcze zapalę.",
+  "start": 2154.0
+ },
+ {
+  "i": 150,
+  "pl": "Nigdy w życiu bym nie pomyślał, że leżaki tutaj są takie wygodne. No, no może dlatego są takie wygodne, wygodne. Zdecydowanie wygodniejsze niż niejeden fotel w samolocie. I niż ten pusty w domu. A ja odpoczywam. Widzicie jak ja odpoczywam.",
+  "start": 2181.97
+ },
+ {
+  "i": 151,
+  "pl": "Zobaczcie, to chyba nasz samolot. Ależ sunie! No, ale jakby tak wolno. Wolno jakby nie chciał lecieć. Nie, nie, nie, to z tej perspektywy tak się wydaje.",
+  "start": 2209.85
+ },
+ {
+  "i": 152,
+  "pl": "Ale jestem zrelaksowany, boziu moja, jaki zrelaksowany. Naprawdę? Tak?",
+  "start": 2225.72
+ },
+ {
+  "i": 153,
+  "pl": "No, ale, ale nic się nie dzieje, nie przeszkadza, nie psuje się, o, no, nie spóźnia, nie, nie, nie jestem gotowy, żeby się oświadczyć, nie. A ja się czuję tak, panowie, jakby cała moja głowa składała się z chmury. Pierwszy raz mi się coś takiego zdarza.",
+  "start": 2234.32
+ },
+ {
+  "i": 154,
+  "pl": "Panowie, czuję się, jakbym nie miał żadnego planu. Czyli pomiędzy.",
+  "start": 2271.01
+ },
+ {
+  "i": 155,
+  "pl": "Wzbił się. O, leci. Leci, a pod nim chmara ptaków. Nie odstrzelili. Przeżyły.",
+  "start": 2281.75
+ },
+ {
+  "i": 156,
+  "pl": "Trochę się dziobią, ale trzymają się w grupie. Tak. A my, panowie… Lecimy.",
+  "start": 2296.9
+ },
+ {
+  "i": 157,
+  "pl": "Ostatnie wezwanie dla wszystkich pasażerów wszystkich lotów. Prosimy o niezwłoczne rozgoszczenie się na fotelach. Możecie sobie popatrzeć w niebo. Wasze niebo. To jest wasz czas.",
+  "start": 2316.04
+ },
+ {
+  "i": 158,
+  "pl": "Możecie się zdrzemnąć, możecie sobie zamówić piwko. Powtarzam: prosimy o niezwłoczne udanie się nigdzie, prosimy o niezwłoczne udanie się, prosimy o… Bramki jeszcze przez chwilę pozostają otwarte. To jest wasze niebo, to jest wasz wybór, to jest…",
+  "start": 2350.51
+ },
+ {
+  "i": 159,
+  "pl": "W słuchowisku Ryszarda Wójtowicza „Niebo nad lotniskiem” wystąpili: Mirosław Haniszewski, Łukasz Lewandowski, Krzysztof Szczepaniak, Katarzyna Łęcka. Muzyka: Piotr Salaber.",
+  "start": 2398.06
+ },
+ {
+  "i": 160,
+  "pl": "Reżyseria dźwięku: Andrzej Brzoska przy wsparciu Macieja Muchy i Krzysztofa Przybyły. Kierownictwo produkcji: Beata Jankowska. Reżyseria: Katarzyna Łęcka.",
+  "start": 2425.58
+ },
+ {
+  "i": 161,
+  "pl": "Było to słuchowisko na żywo z cyklu „Fala Czasu”, prezentowane w Teatrze Atelier w Sopocie w ramach Festiwalu Teatru Telewizji i Teatru Polskiego Radia „Dwa Teatry — Sopot 2026”.",
+  "start": 2435.8
+ }
+];
+
+/* ===================================================================== */
+/* 2. STATE                                                             */
+/* ===================================================================== */
+const audio = document.getElementById("audio");
+const rowsEl = document.getElementById("rows");
+const outEl = document.getElementById("out");
+const nowEl = document.getElementById("tnow");
+const durEl = document.getElementById("tdur");
+const counterEl = document.getElementById("counter");
+const seekEl = document.getElementById("seek");
+const playBtn = document.getElementById("play");
+const toastEl = document.getElementById("toast");
+
+const stamps = SECTIONS.map((s) => (s.start == null ? null : Number(s.start)));
+const history = [];
+let cursor = 0;          // row that receives the next Space press
+let raf = 0;
+
+const fmt = (s, tenths) => {
+  if (!isFinite(s)) s = 0;
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return m + ":" + (tenths ? sec.toFixed(1).padStart(4, "0") : String(Math.floor(sec)).padStart(2, "0"));
+};
+const fmt2 = (s) => (s == null ? "—" : s.toFixed(2) + "s");
+const preview = (t, n = 46) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+const firstWords = (t, n = 6) => t.split(/\s+/).slice(0, n).join(" ");
+
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+}
+
+/* ===================================================================== */
+/* 3. RENDER                                                            */
+/* ===================================================================== */
+function render() {
+  rowsEl.textContent = "";
+  SECTIONS.forEach((s, i) => {
+    const li = document.createElement("li");
+    li.className = "row" + (i === cursor ? " active" : "") + (stamps[i] == null ? " empty" : "");
+    li.dataset.i = String(i);
+
+    const idx = document.createElement("span");
+    idx.className = "idx";
+    idx.textContent = String(i + 1);
+
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    txt.textContent = preview(s.pl);
+    txt.title = s.pl;
+
+    const val = document.createElement("span");
+    val.className = "val";
+    val.textContent = fmt2(stamps[i]);
+
+    const inp = document.createElement("input");
+    inp.className = "t";
+    inp.type = "number";
+    inp.step = "0.01";
+    inp.min = "0";
+    inp.value = stamps[i] == null ? "" : stamps[i].toFixed(2);
+    inp.setAttribute("aria-label", "start time for section " + (i + 1));
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("change", () => {
+      const v = parseFloat(inp.value);
+      pushHistory(i);
+      stamps[i] = isFinite(v) ? Math.max(0, v) : null;
+      render();
+      updateOutput();
+    });
+
+    const stamp = document.createElement("button");
+    stamp.type = "button";
+    stamp.className = "stamp";
+    stamp.textContent = "⏺";
+    stamp.title = "Stamp the playhead into this row";
+    stamp.addEventListener("click", (e) => { e.stopPropagation(); stampRow(i); });
+
+    li.append(idx, txt, val, inp, stamp);
+    li.addEventListener("click", () => { cursor = i; seekTo(stamps[i]); render(); });
+    rowsEl.appendChild(li);
+  });
+  counterEl.textContent = stamps.filter((v) => v != null).length;
+}
+
+function seekTo(t) {
+  if (t == null) return;
+  if (audio.readyState >= 1) audio.currentTime = Math.max(0, t);
+}
+
+/* ===================================================================== */
+/* 4. STAMPING                                                          */
+/* ===================================================================== */
+function pushHistory(i) {
+  history.push({ i, prev: stamps[i] });
+  if (history.length > 200) history.shift();
+}
+
+function stampRow(i) {
+  if (audio.readyState < 1) { toast("Audio not loaded"); return; }
+  pushHistory(i);
+  stamps[i] = Math.round(audio.currentTime * 100) / 100;
+  cursor = Math.min(SECTIONS.length - 1, i + 1);
+  render();
+  updateOutput();
+  const active = rowsEl.querySelector('li.row.active');
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+function undo() {
+  const last = history.pop();
+  if (!last) { toast("Nothing to undo"); return; }
+  stamps[last.i] = last.prev;
+  cursor = last.i;
+  render();
+  updateOutput();
+  toast("Undone row " + (last.i + 1));
+}
+
+/* ===================================================================== */
+/* 5. OUTPUT                                                            */
+/* ===================================================================== */
+function updateOutput() {
+  const width = String(SECTIONS.length - 1).length;
+  const lines = ["const AUDIO_TIMES = ["];
+  stamps.forEach((t, i) => {
+    const value = t == null ? "null" : t.toFixed(2);
+    lines.push(`  ${(value + ",").padEnd(8)} // [${String(i).padStart(width)}] "${firstWords(SECTIONS[i].pl)}…"`);
+  });
+  lines.push("];");
+  outEl.textContent = lines.join("\n");
+}
+
+/* ===================================================================== */
+/* 6. TRANSPORT                                                         */
+/* ===================================================================== */
+function refreshPlayLabel() {
+  playBtn.textContent = audio.paused ? "▶ Play" : "⏸ Pause";
+}
+
+function tick() {
+  if (audio.paused) return;
+  nowEl.textContent = fmt(audio.currentTime, true);
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    seekEl.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+playBtn.addEventListener("click", () => {
+  if (audio.paused) audio.play().catch(() => toast("Cannot play — load the MP3 first"));
+  else audio.pause();
+});
+audio.addEventListener("play", () => { refreshPlayLabel(); tick(); });
+audio.addEventListener("pause", () => { refreshPlayLabel(); cancelAnimationFrame(raf); nowEl.textContent = fmt(audio.currentTime, true); });
+audio.addEventListener("ended", refreshPlayLabel);
+
+audio.addEventListener("loadedmetadata", () => { durEl.textContent = fmt(audio.duration); });
+
+seekEl.addEventListener("input", () => {
+  if (!isFinite(audio.duration)) return;
+  audio.currentTime = (Number(seekEl.value) / 1000) * audio.duration;
+  nowEl.textContent = fmt(audio.currentTime, true);
+});
+
+document.getElementById("file").addEventListener("change", (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (f) { audio.src = URL.createObjectURL(f); audio.load(); toast("Loaded " + f.name); }
+});
+
+document.getElementById("undo").addEventListener("click", undo);
+document.getElementById("markNext").addEventListener("click", () => stampRow(cursor));
+document.getElementById("clear").addEventListener("click", () => {
+  if (!confirm("Clear every timestamp?")) return;
+  stamps.forEach((_, i) => (stamps[i] = null));
+  history.length = 0;
+  cursor = 0;
+  render();
+  updateOutput();
+});
+
+document.getElementById("copy").addEventListener("click", async () => {
+  const text = outEl.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied AUDIO_TIMES");
+  } catch (e) {
+    // file:// fallback
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); toast("Copied AUDIO_TIMES"); }
+    catch (e2) { toast("Select the array and copy manually"); }
+    ta.remove();
+  }
+});
+
+document.getElementById("download").addEventListener("click", () => {
+  const blob = new Blob([outEl.textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "audio-times.js";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+/* --- theme ------------------------------------------------------------ */
+const themeBtn = document.getElementById("theme");
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  themeBtn.textContent = t === "dark" ? "☀️" : "🌙";
+  localStorage.setItem("helper.theme", t);
+}
+themeBtn.addEventListener("click", () =>
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+/* --- keyboard --------------------------------------------------------- */
+document.addEventListener("keydown", (ev) => {
+  const tag = (ev.target.tagName || "").toLowerCase();
+  if (tag === "input" && ev.target.type !== "range") return;
+  if (tag === "select" || tag === "textarea") return;
+
+  if (ev.code === "Space") {
+    ev.preventDefault();                 // never scroll the page
+    if (audio.paused) { playBtn.click(); return; }
+    stampRow(cursor);                    // playing -> tap on every boundary
+  } else if (ev.key === "Backspace") {
+    ev.preventDefault();
+    undo();
+  } else if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    cursor = Math.min(SECTIONS.length - 1, cursor + 1);
+    render();
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    cursor = Math.max(0, cursor - 1);
+    render();
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    seekTo(stamps[cursor]);
+    audio.play().catch(() => {});
+  } else if (ev.key === "p" || ev.key === "P") {
+    ev.preventDefault();
+    playBtn.click();
+  }
+});
+
+/* --- boot ------------------------------------------------------------- */
+applyTheme(localStorage.getItem("helper.theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+render();
+updateOutput();
+refreshPlayLabel();
+</script>
+</body>
+</html>

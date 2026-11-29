@@ -19,6 +19,7 @@
   audio.volume = state.volume;
 
   render();
+  initDictionary();
 
   // Progress display mode: shared across chapters, word mode needs timings.
   // Word underline is the default; an explicit stored choice always wins.

@@ -19,6 +19,69 @@ service cloud.firestore {
         && request.resource.data.expiresAt >= request.time + duration.value(89, 'd')
         && request.resource.data.expiresAt <= request.time + duration.value(91, 'd');
     }
+
+    function dictionaryEntry(entryId) {
+      return /databases/$(database)/documents/dictionaryEntries/$(entryId);
+    }
+
+    function dictionaryOwner(entryId) {
+      return /databases/$(database)/documents/dictionaryEntryOwners/$(entryId);
+    }
+
+    function boundedText(value, maxLength) {
+      return value is string
+        && value.size() <= maxLength
+        && value.matches('(?s).*\\S.*');
+    }
+
+    function validDictionaryEntry(data) {
+      return data.keys().hasOnly([
+          'term', 'termKey', 'translation', 'book', 'chapter', 'unit',
+          'createdAt', 'updatedAt'
+        ])
+        && boundedText(data.term, 120)
+        && boundedText(data.termKey, 120)
+        && boundedText(data.translation, 500)
+        && boundedText(data.book, 100)
+        && data.book.matches('[a-z0-9]+(-[a-z0-9]+)*')
+        && data.chapter is int && data.chapter > 0 && data.chapter <= 9999
+        && data.unit is int && data.unit > 0 && data.unit <= 99999
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    match /dictionaryEntries/{entryId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && validDictionaryEntry(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && !exists(dictionaryOwner(entryId))
+        && getAfter(dictionaryOwner(entryId)).data.uid == request.auth.uid;
+      allow update: if request.auth != null
+        && get(dictionaryOwner(entryId)).data.uid == request.auth.uid
+        && validDictionaryEntry(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['term', 'termKey', 'translation', 'updatedAt']);
+      allow delete: if request.auth != null
+        && get(dictionaryOwner(entryId)).data.uid == request.auth.uid
+        && !existsAfter(dictionaryOwner(entryId));
+    }
+
+    // Ownership is kept separate from the fields visible to all signed-in readers.
+    // Create and delete the entry and its owner record in the same batch.
+    match /dictionaryEntryOwners/{entryId} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && !exists(dictionaryEntry(entryId))
+        && existsAfter(dictionaryEntry(entryId));
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && exists(dictionaryEntry(entryId))
+        && !existsAfter(dictionaryEntry(entryId));
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -12,7 +12,6 @@ OUTPUT = READER / "reader-bundle.js"
 TEMPLATES = (
     ROOT / ".agents/skills/bilingual-audio-reader/scripts/reader.template.html",
     ROOT / ".agents/skills/trilingual-audio-reader/scripts/reader.template.html",
-    ROOT / "src/lalka-2/reader.template.html",
 )
 REFERENCE = re.compile(r'(?<=\.\./reader/reader-bundle\.js\?v=)[0-9a-f]{16}(?=")')
 SOURCES = (
@@ -27,6 +26,8 @@ SOURCES = (
     "translations.js",
     "controls-common.js",
     "keyboard.js",
+    "dictionary-browser.js",
+    "dictionary.js",
     "boot.js",
 )
 
@@ -40,9 +41,13 @@ def build():
 
 
 def reader_pages():
+    book_templates = sorted(
+        path for path in (ROOT / "src").glob("*/reader.template.html")
+        if REFERENCE.search(path.read_text(encoding="utf-8"))
+    )
     pages = sorted(p for p in (ROOT / "public").glob("*/chapter-*.html")
                    if not p.name.endswith((".vocab.html", ".timestamp-helper.html")))
-    return (*TEMPLATES, *pages)
+    return (*TEMPLATES, *book_templates, *pages)
 
 
 def main():
