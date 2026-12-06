@@ -59,8 +59,87 @@ function stop(resetButton = true) {
   cancelAnimationFrame(state.raf);
   clearWord();
   audio.pause();
+  if (state.uaPlaying) stopUaPlayback();
   if (resetButton) markPlaying();
   updateContinuousButton();
+}
+
+function stopUaPlayback() {
+  state.uaPlaying = false;
+  state.uaContinuous = false;
+  state.uaIndex = null;
+  state.uaToken++;
+  cancelAnimationFrame(state.uaRaf);
+  if (audioUa) audioUa.pause();
+  els.forEach((e) => {
+    if (e.uaBtn) {
+      e.uaBtn.classList.remove("is-playing");
+      e.uaBtn.textContent = "▶";
+    }
+    e.card.classList.remove("is-ua-playing");
+  });
+}
+
+function playUaSection(i, continueAfter = false) {
+  if (!HAS_UA_AUDIO || uaStartOf(i) == null) return;
+  if (state.uaPlaying) stopUaPlayback();
+  if (continueAfter) scrollToCard(i);
+  const token = ++state.uaToken;
+  state.uaIndex = i;
+  state.uaPlaying = true;
+  state.uaContinuous = continueAfter;
+  state.uaEndAt = uaEndOf(i);
+  const entry = els[i];
+  entry.card.classList.add("is-ua-playing");
+  entry.uaBtn.classList.add("is-playing");
+  entry.uaBtn.textContent = "⏸";
+
+  const begin = () => {
+    if (token !== state.uaToken || !state.uaPlaying) return;
+    if (Math.abs(audioUa.currentTime - uaStartOf(i)) > 0.2) {
+      try { audioUa.currentTime = uaStartOf(i); } catch (e) { /* metadata not ready */ }
+    }
+    audioUa.play().catch(() => {
+      stopUaPlayback();
+      uaAudioBanner.hidden = false;
+    });
+    tickUa();
+  };
+  if (audioUa.readyState >= 1) begin();
+  else audioUa.addEventListener("loadedmetadata", begin, { once: true });
+}
+
+function toggleUaSection(i) {
+  if (!HAS_UA_AUDIO || uaStartOf(i) == null) return;
+  if (state.uaPlaying && state.uaIndex === i) {
+    state.continuous = false;
+    stopUaPlayback();
+    updateContinuousButton();
+    return;
+  }
+  state.continuous = false;
+  stop();
+  stopUaPlayback();
+  playUaSection(i);
+}
+
+function tickUa() {
+  if (!state.uaPlaying || state.uaIndex == null) return;
+  if (audioUa.currentTime >= state.uaEndAt - 0.03) {
+    const finishedIndex = state.uaIndex;
+    const continueAfter = state.uaContinuous;
+    stopUaPlayback();
+    if (continueAfter && state.continuous) {
+      const next = nextPlayable(finishedIndex);
+      if (next !== -1) {
+        playSection(next);
+      } else {
+        finishContinuousPlayback();
+      }
+    }
+    return;
+  }
+  state.uaRaf = requestAnimationFrame(tickUa);
 }
 
 /**
@@ -70,6 +149,7 @@ function stop(resetButton = true) {
 function playSection(i) {
   const start = startOf(i);
   if (start == null) return;
+  if (state.continuous) scrollToCard(i);
 
   // Already inside this section and audible: pressing Continuous again (or
   // re-pressing play) must let the audio keep flowing instead of rewinding.
@@ -111,9 +191,9 @@ function playSection(i) {
 }
 
 function toggleSection(i) {
+  state.continuous = false;
   if (state.playing && state.index === i) {
     stop();
-    state.continuous = false;
     updateContinuousButton();
     return;
   }
@@ -166,6 +246,18 @@ function onSegmentEnd() {
   if (audio.currentTime < state.endAt - 0.03) return;
 
   const from = state.index;
+  if (state.continuous && state.playMode === "both"
+      && HAS_UA_AUDIO && uaStartOf(from) != null) {
+    // Alternate tracks per unit: finish Polish, then play this unit in Ukrainian.
+    state.playing = false;
+    state.index = null;
+    cancelAnimationFrame(state.raf);
+    clearWord();
+    audio.pause();
+    markPlaying();
+    playUaSection(from, true);
+    return;
+  }
   if (state.continuous) {
     // The audio is already running through this boundary: follow it to the
     // next card instead of restarting playback (no pause, no seek, no gap).
@@ -181,15 +273,18 @@ function onSegmentEnd() {
   const wasContinuous = state.continuous;
   stop();
   if (wasContinuous) {
-    // The chapter finished: forget the resume point so the next start is section 1.
-    state.continuous = false;
-    state.lastIndex = null;
-    state.selected = null;
-    store.set(LS.last, "");
-    store.set(LS.selected, "");
-    markPlaying();
-    updateContinuousButton();
+    finishContinuousPlayback();
   }
+}
+
+function finishContinuousPlayback() {
+  state.continuous = false;
+  state.lastIndex = null;
+  state.selected = null;
+  store.set(LS.last, "");
+  store.set(LS.selected, "");
+  markPlaying();
+  updateContinuousButton();
 }
 
 function scrollToCard(i) {

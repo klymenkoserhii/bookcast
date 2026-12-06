@@ -192,8 +192,10 @@ const store = {
 
 // --- state.js ---
 const audio = document.getElementById("audio");
+const audioUa = document.getElementById("audioUa");
 const cardsEl = document.getElementById("cards");
 const banner = document.getElementById("audioBanner");
+const uaAudioBanner = document.getElementById("uaAudioBanner");
 const clockEl = document.getElementById("clock");
 const statsEl = document.getElementById("stats");
 const volumeEl = document.getElementById("volume");
@@ -204,6 +206,8 @@ const continuousEl = document.getElementById("continuous");
 const themeEl = document.getElementById("theme");
 const progressEl = document.getElementById("progress");
 const progressCtl = document.getElementById("progressCtl");
+const playModeEl = document.getElementById("playMode");
+const playModeCtl = document.getElementById("playModeCtl");
 let footnoteTooltipIndex = 0;
 
 
@@ -214,6 +218,7 @@ const PAGE = location.pathname;
 const LS = { theme: "reader.theme", volume: "reader.volume", rate: "reader.rate",
              collapsed: "reader.collapsed",
              progress: "reader.progress",
+             playMode: "reader.playMode",
              selected: "reader.selected:" + PAGE, last: "reader.last:" + PAGE };
 
 
@@ -221,6 +226,7 @@ const state = {
   index: null,        // unit currently playing (or null)
   playing: false,
   continuous: false,
+  playMode: "both",
   endAt: 0,           // hard stop time of the current segment
   raf: 0,
   rate: 1,
@@ -231,11 +237,34 @@ const state = {
   wordEl: null,        // <span class="w"> currently underlined
   selected: null,     // card picked as the next starting point
   lastIndex: null,    // last section that was actually played
+  uaIndex: null,      // Ukrainian narration unit currently playing
+  uaPlaying: false,
+  uaEndAt: 0,
+  uaRaf: 0,
+  uaToken: 0,
+  uaContinuous: false,
 };
 
 /* Word timings exist only when the chapter was built from an alignment sidecar
    that carries the ASR word stream. */
 const HAS_WORD_TIMES = Array.isArray(WORD_TIMES) && WORD_TIMES.some((u) => u && u.length);
+const HAS_UA_AUDIO = !!audioUa
+  && typeof UA_AUDIO_URL !== "undefined" && !!UA_AUDIO_URL
+  && typeof UA_AUDIO_TIMES !== "undefined"
+  && Array.isArray(UA_AUDIO_TIMES) && UA_AUDIO_TIMES.length === CHAPTER.length;
+
+function uaStartOf(i) {
+  const t = HAS_UA_AUDIO ? UA_AUDIO_TIMES[i] : null;
+  return typeof t === "number" && Number.isFinite(t) ? t : null;
+}
+
+function uaEndOf(i) {
+  for (let j = i + 1; j < CHAPTER.length; j++) {
+    const t = uaStartOf(j);
+    if (t != null) return t;
+  }
+  return audioUa && Number.isFinite(audioUa.duration) ? audioUa.duration : Infinity;
+}
 
 // CHAPTER[i].start comes from AUDIO_TIMES; keep one source of truth.
 CHAPTER.forEach((u, i) => {
@@ -360,10 +389,29 @@ function render() {
     const uaLbl = document.createElement("span");
     uaLbl.className = "lbl";
     uaLbl.textContent = "Українська";
+    const uaRow = document.createElement("div");
+    uaRow.className = "ua-row";
     const uaP = document.createElement("p");
+    uaP.className = "ua-text";
     uaP.lang = "uk";
     setStudyText(uaP, unit.ua);
-    uaBox.append(uaLbl, uaP);
+    let uaBtn = null;
+    if (HAS_UA_AUDIO) {
+      uaBtn = document.createElement("button");
+      uaBtn.type = "button";
+      uaBtn.className = "play ua-play";
+      uaBtn.textContent = "▶";
+      const uaHasTime = uaStartOf(i) != null;
+      uaBtn.disabled = !uaHasTime;
+      uaBtn.title = uaHasTime
+        ? `Прослухати українську секцію ${i + 1} (${fmt(uaStartOf(i))}–${fmt(uaEndOf(i))})`
+        : "Немає часової позначки для української аудіосекції";
+      uaBtn.setAttribute("aria-label", uaBtn.title);
+      uaBtn.addEventListener("click", () => toggleUaSection(i));
+      uaRow.appendChild(uaBtn);
+    }
+    uaRow.appendChild(uaP);
+    uaBox.append(uaLbl, uaRow);
 
     /* --- progress hairline --- */
     const pbar = document.createElement("div");
@@ -390,7 +438,7 @@ function render() {
       toggleSection(i);
     });
 
-    els[i] = { card, btn, enChip, uaChip, enBox, uaBox, pbar: pbar.firstElementChild,
+    els[i] = { card, btn, uaBtn, enChip, uaChip, enBox, uaBox, pbar: pbar.firstElementChild,
                words: wordSpans, wordTimes: wordTimes };
     frag.appendChild(card);
   });
@@ -399,7 +447,8 @@ function render() {
 
   const timed = CHAPTER.filter((u) => u.start != null).length;
   statsEl.textContent =
-    `${CHAPTER.length} units · ${timed} timed sections · audio: ${AUDIO_URL}`;
+    `${CHAPTER.length} units · ${timed} timed sections · audio: ${AUDIO_URL}`
+    + (HAS_UA_AUDIO ? " · Ukrainian audio enabled" : "");
 }
 ;
 
@@ -465,8 +514,87 @@ function stop(resetButton = true) {
   cancelAnimationFrame(state.raf);
   clearWord();
   audio.pause();
+  if (state.uaPlaying) stopUaPlayback();
   if (resetButton) markPlaying();
   updateContinuousButton();
+}
+
+function stopUaPlayback() {
+  state.uaPlaying = false;
+  state.uaContinuous = false;
+  state.uaIndex = null;
+  state.uaToken++;
+  cancelAnimationFrame(state.uaRaf);
+  if (audioUa) audioUa.pause();
+  els.forEach((e) => {
+    if (e.uaBtn) {
+      e.uaBtn.classList.remove("is-playing");
+      e.uaBtn.textContent = "▶";
+    }
+    e.card.classList.remove("is-ua-playing");
+  });
+}
+
+function playUaSection(i, continueAfter = false) {
+  if (!HAS_UA_AUDIO || uaStartOf(i) == null) return;
+  if (state.uaPlaying) stopUaPlayback();
+  if (continueAfter) scrollToCard(i);
+  const token = ++state.uaToken;
+  state.uaIndex = i;
+  state.uaPlaying = true;
+  state.uaContinuous = continueAfter;
+  state.uaEndAt = uaEndOf(i);
+  const entry = els[i];
+  entry.card.classList.add("is-ua-playing");
+  entry.uaBtn.classList.add("is-playing");
+  entry.uaBtn.textContent = "⏸";
+
+  const begin = () => {
+    if (token !== state.uaToken || !state.uaPlaying) return;
+    if (Math.abs(audioUa.currentTime - uaStartOf(i)) > 0.2) {
+      try { audioUa.currentTime = uaStartOf(i); } catch (e) { /* metadata not ready */ }
+    }
+    audioUa.play().catch(() => {
+      stopUaPlayback();
+      uaAudioBanner.hidden = false;
+    });
+    tickUa();
+  };
+  if (audioUa.readyState >= 1) begin();
+  else audioUa.addEventListener("loadedmetadata", begin, { once: true });
+}
+
+function toggleUaSection(i) {
+  if (!HAS_UA_AUDIO || uaStartOf(i) == null) return;
+  if (state.uaPlaying && state.uaIndex === i) {
+    state.continuous = false;
+    stopUaPlayback();
+    updateContinuousButton();
+    return;
+  }
+  state.continuous = false;
+  stop();
+  stopUaPlayback();
+  playUaSection(i);
+}
+
+function tickUa() {
+  if (!state.uaPlaying || state.uaIndex == null) return;
+  if (audioUa.currentTime >= state.uaEndAt - 0.03) {
+    const finishedIndex = state.uaIndex;
+    const continueAfter = state.uaContinuous;
+    stopUaPlayback();
+    if (continueAfter && state.continuous) {
+      const next = nextPlayable(finishedIndex);
+      if (next !== -1) {
+        playSection(next);
+      } else {
+        finishContinuousPlayback();
+      }
+    }
+    return;
+  }
+  state.uaRaf = requestAnimationFrame(tickUa);
 }
 
 /**
@@ -476,6 +604,7 @@ function stop(resetButton = true) {
 function playSection(i) {
   const start = startOf(i);
   if (start == null) return;
+  if (state.continuous) scrollToCard(i);
 
   // Already inside this section and audible: pressing Continuous again (or
   // re-pressing play) must let the audio keep flowing instead of rewinding.
@@ -517,9 +646,9 @@ function playSection(i) {
 }
 
 function toggleSection(i) {
+  state.continuous = false;
   if (state.playing && state.index === i) {
     stop();
-    state.continuous = false;
     updateContinuousButton();
     return;
   }
@@ -572,6 +701,18 @@ function onSegmentEnd() {
   if (audio.currentTime < state.endAt - 0.03) return;
 
   const from = state.index;
+  if (state.continuous && state.playMode === "both"
+      && HAS_UA_AUDIO && uaStartOf(from) != null) {
+    // Alternate tracks per unit: finish Polish, then play this unit in Ukrainian.
+    state.playing = false;
+    state.index = null;
+    cancelAnimationFrame(state.raf);
+    clearWord();
+    audio.pause();
+    markPlaying();
+    playUaSection(from, true);
+    return;
+  }
   if (state.continuous) {
     // The audio is already running through this boundary: follow it to the
     // next card instead of restarting playback (no pause, no seek, no gap).
@@ -587,15 +728,18 @@ function onSegmentEnd() {
   const wasContinuous = state.continuous;
   stop();
   if (wasContinuous) {
-    // The chapter finished: forget the resume point so the next start is section 1.
-    state.continuous = false;
-    state.lastIndex = null;
-    state.selected = null;
-    store.set(LS.last, "");
-    store.set(LS.selected, "");
-    markPlaying();
-    updateContinuousButton();
+    finishContinuousPlayback();
   }
+}
+
+function finishContinuousPlayback() {
+  state.continuous = false;
+  state.lastIndex = null;
+  state.selected = null;
+  store.set(LS.last, "");
+  store.set(LS.selected, "");
+  markPlaying();
+  updateContinuousButton();
 }
 
 function scrollToCard(i) {
@@ -636,6 +780,21 @@ function setProgressMode(mode) {
 }
 
 progressEl.addEventListener("change", () => setProgressMode(progressEl.value));
+
+if (playModeEl) {
+  playModeEl.addEventListener("change", () => {
+    state.playMode = playModeEl.value === "pl" ? "pl" : "both";
+    store.set(LS.playMode, state.playMode);
+    updateContinuousButton();
+    if (state.uaPlaying && state.uaContinuous && state.playMode === "pl") {
+      const finishedIndex = state.uaIndex;
+      stopUaPlayback();
+      const next = nextPlayable(finishedIndex);
+      if (next !== -1) playSection(next);
+      else finishContinuousPlayback();
+    }
+  });
+}
 ;
 
 // --- translations.js ---
@@ -695,10 +854,14 @@ function updateContinuousButton() {
     : (from > 0 ? `▶ Continuous from #${from + 1}` : "▶ Continuous play");
   continuousEl.textContent = label;
   continuousEl.title = on
-    ? "Stop continuous playback"
+    ? (HAS_UA_AUDIO && state.playMode === "both"
+        ? "Stop continuous playback (Polish, then Ukrainian for each section)"
+        : "Stop continuous playback")
     : (from > 0
         ? `Starts at section ${from + 1} — click another card to change the starting point`
-        : "Play the chapter continuously from here");
+        : (HAS_UA_AUDIO && state.playMode === "both"
+            ? "Play each section in Polish, then Ukrainian"
+            : "Play the chapter continuously from here"));
   continuousEl.setAttribute("aria-pressed", String(on));
   continuousEl.classList.toggle("is-on", on);
 }
@@ -753,6 +916,31 @@ collapseEl.addEventListener("click", () => {
 /* --- audio state ------------------------------------------------------ */
 function showBanner() { banner.hidden = false; }
 loadReaderAudio(audio, AUDIO_URL, showBanner);
+
+if (HAS_UA_AUDIO) {
+  loadReaderAudio(audioUa, UA_AUDIO_URL, () => { uaAudioBanner.hidden = false; });
+  audioUa.addEventListener("error", () => { uaAudioBanner.hidden = false; });
+  audioUa.addEventListener("loadedmetadata", () => {
+    uaAudioBanner.hidden = true;
+    if (state.uaPlaying && state.uaIndex === CHAPTER.length - 1) {
+      state.uaEndAt = audioUa.duration;
+    }
+  });
+  audioUa.addEventListener("pause", () => {
+    if (state.uaPlaying && audioUa.paused) {
+      const wasContinuous = state.uaContinuous;
+      stopUaPlayback();
+      if (wasContinuous) {
+        state.continuous = false;
+        updateContinuousButton();
+      }
+    }
+  });
+  audioUa.addEventListener("timeupdate", () => {
+    if (state.uaPlaying && state.uaIndex != null
+        && audioUa.currentTime >= state.uaEndAt - 0.03) tickUa();
+  });
+}
 
 audio.addEventListener("error", showBanner);
 audio.addEventListener("stalled", () => { if (audio.readyState < 2) showBanner(); });
@@ -1352,12 +1540,21 @@ async function initDictionary() {
   render();
   initDictionary();
 
-  // Progress display mode: shared across chapters, word mode needs timings.
+  // Section progress is always available; word mode needs an ASR word stream.
   // Word underline is the default; an explicit stored choice always wins.
-  progressCtl.hidden = !HAS_WORD_TIMES;
-  document.getElementById("progressHelp").hidden = !HAS_WORD_TIMES;
+  progressCtl.hidden = false;
+  const wordOption = progressEl.querySelector('option[value="word"]');
+  if (wordOption) wordOption.disabled = !HAS_WORD_TIMES;
+  document.getElementById("progressHelpText").textContent = HAS_WORD_TIMES
+    ? "in the header switches between section progress and underlining each word as it is spoken."
+    : "shows section progress; word-level timings are not available for this chapter.";
   const storedProgress = store.get(LS.progress);
   setProgressMode(HAS_WORD_TIMES && storedProgress !== "section" ? "word" : "section");
+
+  if (playModeCtl) playModeCtl.hidden = !HAS_UA_AUDIO;
+  const storedPlayMode = store.get(LS.playMode);
+  state.playMode = HAS_UA_AUDIO && storedPlayMode === "pl" ? "pl" : "both";
+  if (playModeEl) playModeEl.value = state.playMode;
 
   // Resume point: last played section, else last selected card (survives reload).
   const asIndex = (raw) => {

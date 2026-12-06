@@ -27,10 +27,14 @@ function updateContinuousButton() {
     : (from > 0 ? `▶ Continuous from #${from + 1}` : "▶ Continuous play");
   continuousEl.textContent = label;
   continuousEl.title = on
-    ? "Stop continuous playback"
+    ? (HAS_UA_AUDIO && state.playMode === "both"
+        ? "Stop continuous playback (Polish, then Ukrainian for each section)"
+        : "Stop continuous playback")
     : (from > 0
         ? `Starts at section ${from + 1} — click another card to change the starting point`
-        : "Play the chapter continuously from here");
+        : (HAS_UA_AUDIO && state.playMode === "both"
+            ? "Play each section in Polish, then Ukrainian"
+            : "Play the chapter continuously from here"));
   continuousEl.setAttribute("aria-pressed", String(on));
   continuousEl.classList.toggle("is-on", on);
 }
@@ -86,6 +90,31 @@ collapseEl.addEventListener("click", () => {
 function showBanner() { banner.hidden = false; }
 loadReaderAudio(audio, AUDIO_URL, showBanner);
 
+if (HAS_UA_AUDIO) {
+  loadReaderAudio(audioUa, UA_AUDIO_URL, () => { uaAudioBanner.hidden = false; });
+  audioUa.addEventListener("error", () => { uaAudioBanner.hidden = false; });
+  audioUa.addEventListener("loadedmetadata", () => {
+    uaAudioBanner.hidden = true;
+    if (state.uaPlaying && state.uaIndex === CHAPTER.length - 1) {
+      state.uaEndAt = audioUa.duration;
+    }
+  });
+  audioUa.addEventListener("pause", () => {
+    if (state.uaPlaying && audioUa.paused) {
+      const wasContinuous = state.uaContinuous;
+      stopUaPlayback();
+      if (wasContinuous) {
+        state.continuous = false;
+        updateContinuousButton();
+      }
+    }
+  });
+  audioUa.addEventListener("timeupdate", () => {
+    if (state.uaPlaying && state.uaIndex != null
+        && audioUa.currentTime >= state.uaEndAt - 0.03) tickUa();
+  });
+}
+
 audio.addEventListener("error", showBanner);
 audio.addEventListener("stalled", () => { if (audio.readyState < 2) showBanner(); });
 
@@ -116,4 +145,3 @@ audio.addEventListener("pause", () => {
     if (state.continuous) { state.continuous = false; updateContinuousButton(); }
   }
 });
-

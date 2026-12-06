@@ -34,6 +34,22 @@ def load_words(asr_json: Optional[Path]) -> List[Dict]:
     return data.get("words", [])
 
 
+def load_simple_times_js(path: Path) -> List[Optional[float]]:
+    """Load a numeric AUDIO_TIMES array from a generated section-start JS file."""
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r"const\s+AUDIO_TIMES\s*=\s*\[(.*?)\]\s*;", text, re.S)
+    if not match:
+        raise SystemExit(f"{path}: expected a const AUDIO_TIMES = [...] array")
+    body = re.sub(r"//[^\n]*", "", match.group(1))
+    values: List[Optional[float]] = []
+    for chunk in body.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        values.append(None if chunk == "null" else float(chunk))
+    return values
+
+
 def load_times(chapter: Path, asr_json: Optional[Path], times_js: Optional[Path]):
     """Return (times, meta) where meta[index] = {confidence, note}."""
     asr_path = asr_json or chapter.with_suffix(".asr.json")
@@ -262,6 +278,10 @@ def main() -> int:
                     help='e.g. "Arthur Conan Doyle · bilingual study edition: PL → UA"')
     ap.add_argument("--chapter-name", default="", help="chapter title shown under the book title")
     ap.add_argument("--audio", default=None, help="audio URL relative to the generated reader")
+    ap.add_argument("--ua-audio", default=None,
+                    help="optional Ukrainian narration URL relative to the generated reader")
+    ap.add_argument("--ua-times", type=Path, default=None,
+                    help="optional AUDIO_TIMES JavaScript for Ukrainian narration")
     ap.add_argument("--helper-audio", default=None,
                     help="audio URL relative to the timestamp helper (default: --audio)")
     ap.add_argument("--index", default=None, metavar="HREF",
@@ -275,11 +295,20 @@ def main() -> int:
     args = ap.parse_args()
 
     units, _breaks = parse_markdown(args.markdown)
+    if bool(args.ua_audio) != bool(args.ua_times):
+        raise SystemExit("--ua-audio and --ua-times must be provided together")
     times, meta = load_times(args.markdown, args.asr, args.times)
     annotations_path = args.annotations or args.markdown.parent / "annotations.md"
     annotations = load_annotations(annotations_path)
     if len(times) != len(units):
         raise SystemExit(f"unit count mismatch: {len(units)} md units vs {len(times)} timestamps")
+    ua_times = load_simple_times_js(args.ua_times) if args.ua_times else []
+    if ua_times and len(ua_times) != len(units):
+        raise SystemExit(f"Ukrainian audio unit count mismatch: {len(units)} md units vs {len(ua_times)} timestamps")
+    if any(t is None for t in ua_times):
+        raise SystemExit("Ukrainian audio timestamps must be present for every unit")
+    if any(a >= b for a, b in zip(ua_times, ua_times[1:])):
+        raise SystemExit("Ukrainian audio timestamps must be strictly increasing")
     times = [round(t, 2) if isinstance(t, (int, float)) else None for t in times]
 
     stem = args.markdown.stem
@@ -304,6 +333,8 @@ def main() -> int:
         "__SUBTITLE__": args.subtitle,
         "__STEM__": stem,
         "__AUDIO_SRC__": audio_src,
+        "__UA_AUDIO_SRC__": json.dumps(args.ua_audio or "", ensure_ascii=False),
+        "__UA_AUDIO_TIMES__": json.dumps(ua_times, ensure_ascii=False),
         "__CHAPTER_JSON__": chapter_json(units, times),
         "__ANNOTATIONS_JSON__": json.dumps(
             chapter_annotations(units, annotations), ensure_ascii=False

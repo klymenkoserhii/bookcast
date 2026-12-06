@@ -1,0 +1,883 @@
+<!doctype html>
+<!--
+  ==========================================================================
+  timestamp-helper.html — manual boundary stamping (standalone)
+  ··········································································
+  Use this when align_audio.py got a boundary wrong, or to build timestamps
+  by ear for a chapter you have not run ASR on.
+
+  HOW IT WORKS
+  1. Open this file next to ../../public/andersen-basnie/audio/chapter-05.webm (or use "Load MP3…").
+  2. Press  ▶ Play  (or the P key).
+  3. At the exact moment each Polish section STARTS, press  SPACE.
+     The stamp lands on the highlighted row and the cursor moves to the
+     next row automatically — so you just follow the recording and tap.
+  4. SPACE again = play/pause.  BACKSPACE = undo last stamp.  ↑/↓ = move row.
+  5. Copy the generated `const AUDIO_TIMES = [...]` block into
+     chapter-05.html (section 2), replacing the old array. That is all.
+
+  Rows are pre-filled with the current AUDIO_TIMES, so you only need to
+  correct the ones that are off. Times are in seconds, editable by hand.
+  ==========================================================================
+-->
+<html lang="pl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baśnie · Rozdział V — timestamp helper</title>
+<style>
+  :root {
+    --bg:#fbfaf7; --surface:#fff; --ink:#15140f; --ink-soft:#3d3a33; --muted:#7c766c;
+    --line:#e5e0d6; --line-strong:#d3ccbe; --accent:#2c6e4f; --accent-soft:#e6f1ea;
+    --accent-ink:#fff; --warn:#b4541f; --warn-soft:#fdf0ea; --shadow:0 1px 2px rgba(24,20,10,.05),0 6px 18px rgba(24,20,10,.04);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --serif: "Iowan Old Style", Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  html[data-theme="dark"] {
+    --bg:#12120f; --surface:#1b1a16; --ink:#f2efe6; --ink-soft:#d6d1c4; --muted:#9a9486;
+    --line:#2b2924; --line-strong:#3b3831; --accent:#7fc9a2; --accent-soft:#1e2b23;
+    --accent-ink:#10231a; --warn:#e0a07c; --warn-soft:#2a1a14;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.28);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;font-size:15px}
+
+  header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 90%,transparent);
+         backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .hrow{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+  h1{font-family:var(--serif);font-size:1rem;margin:0;flex:1 1 220px;font-weight:600}
+  h1 small{display:block;font-family:var(--sans);font-size:.7rem;color:var(--muted);font-weight:400}
+
+  .transport{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  button{font:inherit;font-size:.8rem;padding:6px 11px;border-radius:999px;border:1px solid var(--line);
+         background:var(--surface);color:var(--ink-soft);cursor:pointer;white-space:nowrap}
+  button:hover{border-color:var(--line-strong)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  button.ghost{background:transparent}
+  button.danger{color:var(--warn);border-color:var(--line)}
+  .time{font-family:var(--mono);font-size:1.5rem;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .time small{font-size:.75rem;color:var(--muted);letter-spacing:0}
+
+  main{max-width:1080px;margin:0 auto;padding:14px 16px 120px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .panel h2{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+            margin:0;padding:12px 14px 8px;font-weight:600}
+
+  .seek{width:100%;accent-color:var(--accent);margin:0;padding:0 14px 10px;cursor:pointer}
+  .bar{padding:0 14px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  ol.rows{list-style:none;margin:0;padding:0 6px 10px;max-height:62vh;overflow:auto}
+  li.row{display:flex;gap:10px;align-items:center;padding:7px 8px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  li.row:hover{background:color-mix(in srgb,var(--accent-soft) 55%,transparent)}
+  li.row.active{border-color:var(--accent);background:var(--accent-soft)}
+  li.row.empty .val{color:var(--warn)}
+  .idx{font-family:var(--mono);font-size:.7rem;color:var(--muted);width:26px;flex:none;text-align:right}
+  .txt{flex:1;min-width:0;font-size:.82rem;color:var(--ink-soft);
+       white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .val{font-family:var(--mono);font-size:.78rem;width:62px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
+  input.t{font-family:var(--mono);font-size:.76rem;width:72px;flex:none;text-align:right;
+          padding:3px 5px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+  .stamp{font-size:.7rem;padding:2px 7px;flex:none}
+
+  pre#out{margin:0;padding:10px 12px 14px;font-family:var(--mono);font-size:.68rem;line-height:1.5;
+          max-height:44vh;overflow:auto;white-space:pre;color:var(--ink-soft);
+          border-top:1px solid var(--line);background:var(--bg);border-radius:0 0 14px 14px}
+  .hint{font-size:.75rem;color:var(--muted);margin:0;padding:0 14px 12px}
+  kbd{font-family:var(--mono);font-size:.7rem;padding:1px 5px;border:1px solid var(--line-strong);
+      border-radius:5px;background:var(--bg-soft,#f4f1ea)}
+  .flash{animation:flash .45s ease}
+  @keyframes flash{0%{background:var(--accent-soft)}100%{background:transparent}}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;background:var(--ink);color:var(--bg);
+         padding:8px 14px;border-radius:999px;font-size:.8rem;opacity:0;pointer-events:none;transition:opacity .25s}
+  .toast.show{opacity:.94}
+  .file{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;color:var(--muted)}
+  .file input{font-size:.72rem;max-width:180px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hrow">
+    <h1>Timestamp helper<small>Baśnie · Rozdział V · tap <kbd>Space</kbd> at every PL section start</small></h1>
+    <div class="transport">
+      <button id="play" class="primary" type="button">▶ Play</button>
+      <span class="time"><span id="tnow">0:00.0</span> <small>/ <span id="tdur">0:00</span></small></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Sections — <span id="counter">0</span> stamped</h2>
+    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+    <div class="bar">
+      <button id="undo" class="ghost" type="button" title="Backspace">↩ Undo</button>
+      <button id="markNext" type="button" title="Space">⟵ Stamp here</button>
+      <button id="clear" class="ghost danger" type="button">Clear all</button>
+      <label class="file">MP3 <input id="file" type="file" accept="audio/*"></label>
+    </div>
+    <ol class="rows" id="rows"></ol>
+  </section>
+
+  <section class="panel">
+    <h2>Generated array</h2>
+    <p class="hint">
+      <kbd>Space</kbd> stamp · <kbd>P</kbd> play/pause · <kbd>↑↓</kbd> row ·
+      <kbd>Enter</kbd> seek to row · <kbd>Backspace</kbd> undo
+    </p>
+    <div class="bar">
+      <button id="copy" class="primary" type="button">Copy</button>
+      <button id="download" type="button">Download .js</button>
+      <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">🌙</button>
+    </div>
+    <pre id="out"></pre>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<audio id="audio" src="../../public/andersen-basnie/audio/chapter-05.webm" preload="metadata"></audio>
+
+<script>
+"use strict";
+
+/* ===================================================================== */
+/* 1. DATA — sections from the same Markdown (start = current values)    */
+/* ===================================================================== */
+const SECTIONS = [
+ {
+  "i": 0,
+  "pl": "— Moje śliczne kwiaty zupełnie powiędły! — zawołała Idalka zasmucona. — Wczoraj wieczorem jeszcze były takie ładne, a dziś zwiesiły główki, opuściły liście. Co to ma znaczyć? Dlaczego to, Fredziu?",
+  "start": 0.6
+ },
+ {
+  "i": 1,
+  "pl": "Ostatnie zapytanie zwróciła do studenta, który siedział na sofie. Nie darmo pytała go o to: Fredzio wiedział wszystko. Umiał opowiadać prześliczne historie, wycinać różne figle: serduszka z tańczącymi w środku dziewczynkami, kwiaty i wspaniale zamki, w których się otwierały drzwi i okna.",
+  "start": 19.34
+ },
+ {
+  "i": 2,
+  "pl": "Był to nie lada student.",
+  "start": 44.75
+ },
+ {
+  "i": 3,
+  "pl": "— Dlaczegóż dzisiaj te kwiaty tak zwiędły? — powtórzyła, wskazując bukiet na stoliku.",
+  "start": 48.46
+ },
+ {
+  "i": 4,
+  "pl": "— Nie wiesz, dlaczego? — rzekł Fredzio. — Twoje kwiaty były dziś w nocy na balu i dlatego teraz pospuszczały głowy. Są zmęczone.",
+  "start": 56.47
+ },
+ {
+  "i": 5,
+  "pl": "— Co też ty mówisz, Fredziu. Przecież kwiaty tańczyć nie umieją.",
+  "start": 68.38
+ },
+ {
+  "i": 6,
+  "pl": "— Tak myślisz? A ja twierdzę, że tańczą prześlicznie, prawie co noc, kiedy my śpimy, wyprawiają sobie bale i bawią się wybornie.",
+  "start": 74.7
+ },
+ {
+  "i": 7,
+  "pl": "— A dzieci na takim balu być nie mogą?",
+  "start": 86.91
+ },
+ {
+  "i": 8,
+  "pl": "— Owszem — odparł Alfred — bywa ich nawet zwykle dosyć dużo: pączki róż, konwalijki ledwie rozwinięte, stokrotki polne.",
+  "start": 90.85
+ },
+ {
+  "i": 9,
+  "pl": "— I gdzież one tańczą?",
+  "start": 101.74
+ },
+ {
+  "i": 10,
+  "pl": "— Czy pamiętasz zamek królewski za miastem, gdzie jest ten duży ogród, pełen kwiatów? Karmiłaś tam łabędzie, czy pamiętasz? Przypływały do ciebie i chwytały okruchy chleba, które rzucałaś do wody. Tam właśnie odbywają się zwykle te bale.",
+  "start": 105.54
+ },
+ {
+  "i": 11,
+  "pl": "— Ach, wiem! Byłam tam właśnie wczoraj z mamą, ale nie widziałam już liści na drzewach, ani kwiatów w ogrodzie. Gdzież się podziały wszystkie? W lecie tyle ich było.",
+  "start": 127.09
+ },
+ {
+  "i": 12,
+  "pl": "— Są teraz w zamku — odparł student. — Powinnaś wiedzieć o tym, że skoro tylko król ze swoim dworem powraca do stolicy, wszystkie kwiaty uciekają z ogrodu do zamku, gdzie bawią się wybornie. Najpiękniejsze dwie róże zasiadają wtedy na tronie i są królem i królową.",
+  "start": 143.46
+ },
+ {
+  "i": 13,
+  "pl": "Znasz kogucie grzebienie, te czerwone? One stają po obu stronach, niby szambelanowie. A reszta kwiatków rozpoczyna tańce. Śliczne fiołki udają młodych marynarzy, a hiacynty i krokusy — młode panny.",
+  "start": 165.73
+ },
+ {
+  "i": 14,
+  "pl": "Tulipany zasiadają na fotelach, niby poważni ojcowie, a czerwone lilie, jak troskliwe mamy, uważają na wszystko i pilnują przyzwoitości i porządku.",
+  "start": 182.04
+ },
+ {
+  "i": 15,
+  "pl": "— I nikt im nie zabrania tak się bawić w pałacu króla? — spytała Ida.",
+  "start": 196.43
+ },
+ {
+  "i": 16,
+  "pl": "— Prawie nikt o tym nie wie, moja droga. Zdarza się czasem, że stary burgrabia, który czuwa nad zamkiem, zechce po nocy przejść się po pokojach. Ale cóż? Ma on wielki pęk kluczy u boku. Skoro tylko kwiaty usłyszą brzęk kluczy, chowają się za firanki i siedzą cichutko, ostrożnie wysunąwszy główki.",
+  "start": 203.69
+ },
+ {
+  "i": 17,
+  "pl": "— Tu pachną kwiaty! — mówi do siebie burgrabia, ale jest bardzo stary i nic dojrzeć nie może.",
+  "start": 229.64
+ },
+ {
+  "i": 18,
+  "pl": "— Ach, to ślicznie! — zawołała Ida, klasnąwszy w dłonie. — Mój drogi, mój drogi, czy ja bym tego zobaczyć nie mogła?",
+  "start": 238.58
+ },
+ {
+  "i": 19,
+  "pl": "— Dlaczegóż nie, Idalko? Zajrzyj tylko przez okno do zamku, skoro będziesz w ogrodzie, a zobaczysz sama to wszystko. Ja dzisiaj tak zrobiłem: żółta lilia leżała wyciągnięta na sofie, to była dama dworu.",
+  "start": 249.16
+ },
+ {
+  "i": 20,
+  "pl": "— A kwiaty z ogrodu botanicznego, czy także tam mogą przychodzić? To chyba dla nich za daleko?",
+  "start": 267.35
+ },
+ {
+  "i": 21,
+  "pl": "— Cóż znowu, Idalko — przecież mogą fruwać. Czyś nie widziała nigdy prześlicznych motylków, żółtych, czerwonych, białych? Prawda, jakie niektóre podobne do kwiatków? Bo też to naprawdę kwiaty. Oderwały się od łodyżki i zatrzepotały w powietrzu płatkami, niby skrzydełkami. Wtedy zaczęły fruwać.",
+  "start": 277.14
+ },
+ {
+  "i": 22,
+  "pl": "A ponieważ były grzeczne, pozwolono im fruwać dzień cały, zamiast siedzieć cicho na łodyżce; tym sposobem nabrały wprawy, a płatki ich stały się naprawdę skrzydełkami. Sama to widziałaś zresztą.",
+  "start": 301.94
+ },
+ {
+  "i": 23,
+  "pl": "— Ach, tak! Ach, tak! — szeptała zdumiona Idalka.",
+  "start": 320.71
+ },
+ {
+  "i": 24,
+  "pl": "— Może być zresztą, że kwiaty z ogrodu botanicznego nie były dotąd jeszcze nigdy w królewskim zamku i nie wiedzą, że tam się można w nocy tak dobrze zabawić. Dlatego coś ci powiem... To się dopiero zdziwi profesor botaniki, który tu obok mieszka! Znasz go przecież?",
+  "start": 326.87
+ },
+ {
+  "i": 25,
+  "pl": "Kiedy będziesz w jego ogródku, szepnij któremu kwiatkowi o balu w zamku królewskim, on to opowie innym i wszystkie tam polecą. Pan profesor przychodzi sobie do ogrodu, a tu nie ma ani jednego kwiatka! I nie będzie wiedział, gdzie mu się podziały?",
+  "start": 349.46
+ },
+ {
+  "i": 26,
+  "pl": "— Ale jakże kwiatek powtórzy to innym? Przecież kwiaty mówić wcale nie umieją!",
+  "start": 371.65
+ },
+ {
+  "i": 27,
+  "pl": "— Nie umieją mówić — odpowiedział Fredzio — ale się doskonale porozumiewają znakami. Czy nie widziałaś nigdy, gdy wietrzyk zawieje, jak one nachylają się ku sobie, dotykają się główkami, a wszystkie zielone listki trzepoczą przy tym w różne strony. Tak właśnie rozmawiają.",
+  "start": 379.7
+ },
+ {
+  "i": 28,
+  "pl": "I to wszystko jest dla nich zrozumiałe, jak dla nas głos i wyrazy.",
+  "start": 403.56
+ },
+ {
+  "i": 29,
+  "pl": "— A profesor czy rozumie te ich znaki?",
+  "start": 410.05
+ },
+ {
+  "i": 30,
+  "pl": "— Naturalnie. Razu jednego wchodzi sobie rano do ogrodu i widzi, jak wielka pokrzywa daje listkami znaki gwoździkowi. — Ach, jakiś ty śliczny! — mówi. — Jak ja cię kocham! — Nie podobało się to panu profesorowi i z całej siły uderzył pokrzywę po liściach, które zastępują jej palce.",
+  "start": 414.68
+ },
+ {
+  "i": 31,
+  "pl": "Możesz sobie wyobrazić jak się sparzył. Od tego też czasu nie śmie jej nawet dotykać.",
+  "start": 439.26
+ },
+ {
+  "i": 32,
+  "pl": "— Ha, ha, ha! — śmiała się Idalka.",
+  "start": 445.73
+ },
+ {
+  "i": 33,
+  "pl": "— Jak można kłaść dziecku w głowę takie rzeczy? — oburzył się stary radca, bardzo nudny, który właśnie przyszedł z wizytą i wygodnie usiadł na sofie.",
+  "start": 451.79
+ },
+ {
+  "i": 34,
+  "pl": "Radca nie lubił Fredzia i zawsze coś mruczał pod nosem, gdy on wycinał dla Idy zabawne, śliczne figurki: człowieka, wiszącego na gałęzi, z sercem w ręku (to był złodziej, co kradł serca), czarownicę, galopującą na miotle i niosącą męża na nosie.",
+  "start": 463.97
+ },
+ {
+  "i": 35,
+  "pl": "— Co za głupstwa! — mówił radca, który nie mógł tego znosić. — Jak można kłaść dziecku w głowę takie rzeczy! Takie fantazje wcale sensu nie mają.",
+  "start": 487.32
+ },
+ {
+  "i": 36,
+  "pl": "Lecz Idalka wolała wierzyć studentowi, bo zresztą to, co mówił radca, było zupełnie niezrozumiałe. Kto by na niego zważał? A Fredzio opowiada takie zabawne historie, o których ona potem musi długo myśleć.",
+  "start": 500.5
+ },
+ {
+  "i": 37,
+  "pl": "Spojrzała znów na swoje kwiatki: zwiesiły główki, gdyż były zmęczone; rozumie się, jeżeli całą noc tańczyły! Mogły być nawet chore.",
+  "start": 518.87
+ },
+ {
+  "i": 38,
+  "pl": "Wzięła bukiet z wazonikiem i poszła do innych zabawek, ustawionych w kącie na małym stoliczku. Było ich tam bardzo dużo i na ziemi pod stolikiem i w szufladzie. Lalka Zosia spała już w swoim łóżeczku, lecz Idalka ją obudziła.",
+  "start": 531.96
+ },
+ {
+  "i": 39,
+  "pl": "— Musisz wstać, Zosiu — rzekła — i ustąpić na tę noc łóżka, kwiatkom. Są chore i potrzebują wypoczynku, a ty sobie możesz poleżeć w szufladzie.",
+  "start": 552.37
+ },
+ {
+  "i": 40,
+  "pl": "I wyjęła z łóżeczka lalkę, która zrobiła minę bardzo niezadowoloną, ale ze złości nie powiedziała ani słówka.",
+  "start": 566.6
+ },
+ {
+  "i": 41,
+  "pl": "Potem ułożyła kwiaty na poduszce i okryła je kołderką.",
+  "start": 575.96
+ },
+ {
+  "i": 42,
+  "pl": "— Teraz leżcie sobie i odpoczywajcie, a ja wam przyrządzę herbaty, żebyście się napiły i do jutra były zdrowe — powiedziała.",
+  "start": 581.76
+ },
+ {
+  "i": 43,
+  "pl": "Zasunęła starannie firanki nad łóżkiem, aby im słońce z rana nie świeciło w oczy i odeszła na palcach.",
+  "start": 593.62
+ },
+ {
+  "i": 44,
+  "pl": "Przez cały wieczór wciąż myślała o tym, co jej Fredzio opowiadał, a nim się położyła sama do łóżeczka, zbliżyła się cichutko do okna, na którym stały śliczne kwiaty mamy: tulipany i hiacynty, odsunęła firankę i szepnęła im z uśmiechem:",
+  "start": 603.54
+ },
+ {
+  "i": 45,
+  "pl": "— Wiem, że będziecie na balu tej nocy.",
+  "start": 624.82
+ },
+ {
+  "i": 46,
+  "pl": "Ale kwiaty udały, że nic nie rozumieją, żadnym listkiem nie poruszyły, Idalka wiedziała jednak, co ma o tym myśleć.",
+  "start": 628.92
+ },
+ {
+  "i": 47,
+  "pl": "Długo dziś nie mogła zasnąć, bo wciąż myślała, jakby to było przyjemnie popatrzyć na śliczne kwiaty, tańczące w zamku królewskim. Ach, żeby to zobaczyć choć raz jeden!",
+  "start": 639.84
+ },
+ {
+  "i": 48,
+  "pl": "— Czy też moje kwiatki naprawdę tam będą? — szepnęła cichuteńko i zasnęła.",
+  "start": 654.95
+ },
+ {
+  "i": 49,
+  "pl": "W nocy się obudziła. Śniło jej się o kwiatach, o Fredziu i nieznośnym radcy, który na wszystko wygadywał. W pokoju było cicho: na stoliku paliła się nocna lampka, ojciec i mama spali.",
+  "start": 661.41
+ },
+ {
+  "i": 50,
+  "pl": "— Czy też moje kwiaty leżą jeszcze w łóżeczku Zosi? — pomyślała. — Ach, jak bym się chciała przekonać!",
+  "start": 678.85
+ },
+ {
+  "i": 51,
+  "pl": "Podniosła się troszeczkę i spojrzała na drzwi uchylone do drugiego pokoju. Tam były jej kwiaty i wszystkie zabawki. Zaczęła nasłuchiwać i zdawało jej się, że ktoś tam ślicznie gra na fortepianie, ale tak delikatnie i cichutko, jak jeszcze nigdy dotąd nie słyszała.",
+  "start": 688.69
+ },
+ {
+  "i": 52,
+  "pl": "— To pewno kwiaty tańczą! — szepnęła z zachwytem. — Ach, mój Boże, jakże bym chciała to zobaczyć!",
+  "start": 712.88
+ },
+ {
+  "i": 53,
+  "pl": "Nie śmiała jednak podnieść się z łóżeczka, aby nie zbudzić mamy.",
+  "start": 720.96
+ },
+ {
+  "i": 54,
+  "pl": "— Może one tu przyjdą — pomyślała znowu. Ale kwiaty nie przychodziły. Muzykę słychać było coraz lepiej, śliczną, ale cichutką.",
+  "start": 726.9
+ },
+ {
+  "i": 55,
+  "pl": "Na koniec Ida dłużej wytrzymać nie mogła. Wyszła pomalutku z łóżka i na palcach podeszła do drzwi uchylonych. Zajrzała. Co za widok! Ach, cóż tam zobaczyła!",
+  "start": 739.74
+ },
+ {
+  "i": 56,
+  "pl": "Nocnej lampki nie było w sąsiednim pokoju, ale księżyc świecił przez okno prześlicznie i było też tak jasno, jak w dzień biały. Wszystkie tulipany i hiacynty z okna stały na środku naprzeciwko siebie, w doniczkach nie pozostał ani jeden.",
+  "start": 754.13
+ },
+ {
+  "i": 57,
+  "pl": "Pomiędzy nimi kręciło się i uwijało całe mnóstwo prześlicznych kwiatów, trzymając się listeczkami, jak za ręce i zwracając w takt muzyki w tę lub inną stronę. Niepodobna opisać, jak to było piękne!",
+  "start": 776.24
+ },
+ {
+  "i": 58,
+  "pl": "Na fortepianie grała żółta lilia, którą Ida niedawno poznała w ogrodzie. Fredzio powiedział zaraz: — Patrz, jaka podobna do panny Karoliny. — Ale wszyscy się z niego śmiali.",
+  "start": 794.56
+ },
+ {
+  "i": 59,
+  "pl": "Tymczasem żółta lilia była rzeczywiście do panny Karoliny niezmiernie podobna, szczególniej teraz, kiedy pochylała to na prawo, to na lewo podłużną żółtą głowę, wybijając nią takt muzyki.",
+  "start": 810.95
+ },
+ {
+  "i": 60,
+  "pl": "Małej Idalki nikt nie zauważył. Wtem wielki, niebieski krokus wskoczył na stolik z zabawkami, odsunął firanki od łóżeczka lalki i chore kwiaty natychmiast powstały, okazując uśmiechem i ruchami, że już odpoczęły i mają ochotę tańczyć znowu razem z innymi.",
+  "start": 826.98
+ },
+ {
+  "i": 61,
+  "pl": "Więc kominiarczyk ze stłuczonym nosem, który siedział zawsze w kąciku, wyskoczył i kłaniając się uprzejmie kwiatom, zapraszał je do tańca. Wcale nie wyglądały na zmęczone, sfrunęły ze stolika i zaczęły kręcić się w kółko.",
+  "start": 851.53
+ },
+ {
+  "i": 62,
+  "pl": "Coś upadło na podłogę. Idalka podniosła oczy — to rózga karnawałowa, która widać uważała, iż zalicza się także do kwiatów.",
+  "start": 871.88
+ },
+ {
+  "i": 63,
+  "pl": "Była zresztą bardzo ładna przybrana w kwiaty papierowe i mogła się wszystkim podobać, choć na jednej z gałązek siedziała woskowa laleczka w kapeluszu z szerokim rondem, takim samym, jak nosił radca. Rózga biegła prosto przez środek pokoju, przytupując do taktu, gdyż tańczyła mazura.",
+  "start": 883.47
+ },
+ {
+  "i": 64,
+  "pl": "Inne kwiaty nie lubiły tego tańca, ponieważ były za lekkie i nie mogły przytupywać.",
+  "start": 908.96
+ },
+ {
+  "i": 65,
+  "pl": "Nagle woskowa lalka w kapeluszu z szerokim rondem stała się długa i gruba, zaczęła się wykręcać na swojej gałązce i krzyczeć głośno: — Jak można kłaść dziecku w głowę takie rzeczy? To fantazja bez sensu! — I podobna była zupełnie do radcy.",
+  "start": 917.95
+ },
+ {
+  "i": 66,
+  "pl": "Lecz papierowe kwiaty zaczęły uderzać ją po długich nogach, że skurczyć je musiała i stać się znowu mała. Było to bardzo śmieszne. Rózga wywijała w kółko coraz lepiej, a nieznośny radca musiał tańczyć z nią razem, choć się kurczył i rozciągał bezustannie w swym kapeluszu z szerokim rondem.",
+  "start": 938.67
+ },
+ {
+  "i": 67,
+  "pl": "Nareszcie inne kwiaty wstawiły się za nim i papierowe róże przestały uderzać po długich nogach twardymi listkami. Najlitościwsze były chore kwiaty z łóżeczka Zosi.",
+  "start": 965.8
+ },
+ {
+  "i": 68,
+  "pl": "W szufladzie z zabawkami dało się słyszeć pukanie. Kominiarczyk natychmiast pośpieszył na brzeg stolika, położył się na brzuchu i z całej siły zaczął wyciągać szufladkę. Udało mu się wreszcie. Zosia wysunęła głowę i zaraz się podniosła, bardzo zadziwiona.",
+  "start": 979.77
+ },
+ {
+  "i": 69,
+  "pl": "— To tutaj bal? — spytała. — A dlaczego nikt mi o tym nie powiedział?",
+  "start": 1003.45
+ },
+ {
+  "i": 70,
+  "pl": "— Czy chcesz ze mną tańczyć? — szepnął kominiarczyk.",
+  "start": 1010.24
+ },
+ {
+  "i": 71,
+  "pl": "— Jeszcze czego! To mi tancerz! — odpowiedziała dumnie i odwróciła się plecami.",
+  "start": 1015.31
+ },
+ {
+  "i": 72,
+  "pl": "Usiadła sobie na brzegu szuflady, oczekując, aż który z kwiatów przyjdzie ją zaprosić. Ale żaden nie przychodził. Zaczęła chrząkać głośno: — Hm! hm! — To wszystko jednak na nic się nie zdało, nikt na nią nie uważał. A kominiarczyk ze stłuczonym nosem tańczył sam i bardzo ładnie.",
+  "start": 1023.28
+ },
+ {
+  "i": 73,
+  "pl": "Widząc, że kwiaty na nią nie zważają, lalka z wielkim hałasem umyślnie spadła na podłogę.",
+  "start": 1047.58
+ },
+ {
+  "i": 74,
+  "pl": "Natychmiast wszystkie otoczyły ją troskliwie, podnosząc i dopytując się, czy nie zrobiła sobie jakiej krzywdy. Szczególniej kwiaty, które spały w jej łóżeczku, były uprzejme i dziękowały jej serdecznie, że na jej pościeli odpoczęły wygodnie przed balem.",
+  "start": 1056.63
+ },
+ {
+  "i": 75,
+  "pl": "Wzięły ją za obie ręce i wyprowadziły na środek pokoju; tu księżyc najjaśniej świecił i najpiękniej było tańczyć. Reszta kwiatów otoczyła ją ogromnym kołem i wszyscy kręcili się tak leciuchno i ślicznie jak prawdziwy rój motylków.",
+  "start": 1080.38
+ },
+ {
+  "i": 76,
+  "pl": "Wtedy lalka rozweseliła się zupełnie i powiedziała kwiatom, że mogą spać w jej łóżeczku, bo jej w szufladzie zupełnie dobrze.",
+  "start": 1101.39
+ },
+ {
+  "i": 77,
+  "pl": "— Dziękujemy ci, dobra Zosiu — rzekły kwiatki — ale my już niedługo żyć będziemy. Umrzemy jutro. Powiedz Idalce, żeby pochowała nas w ogródku, obok kanarka, to obudzimy się w lecie i będziemy jeszcze piękniejsze.",
+  "start": 1114.0
+ },
+ {
+  "i": 78,
+  "pl": "— Ach, nie — zawołała lalka. — Po co macie umierać? — I całowała je serdecznie po kolei.",
+  "start": 1132.44
+ },
+ {
+  "i": 79,
+  "pl": "Wtem otworzyły się drzwi do salonu i tańcząc wbiegło mnóstwo najpiękniejszych kwiatów. Ida w pierwszej chwili nie mogła zrozumieć, skąd one się tu wzięły, ale odgadła zaraz: to pewno były kwiaty z królewskiego zamku.",
+  "start": 1140.45
+ },
+ {
+  "i": 80,
+  "pl": "Na czele szły dwie przecudne róże w złotych koronach: to król i królowa. Potem śliczne, pachnące gwoździki; lewkonie kłaniały się na wszystkie strony i uśmiechały się słodko. Za nimi szła muzyka: wielkie maki i piwonie wygrywały z takim zapałem na strączkach, że poczerwieniały całkiem z wysilenia.",
+  "start": 1158.58
+ },
+ {
+  "i": 81,
+  "pl": "Hiacynty fioletowe i pierwiosnki dzwoniły znowu tak prześlicznie, jakby miały prawdziwe dzwonki. Cudowna to była muzyka!",
+  "start": 1186.77
+ },
+ {
+  "i": 82,
+  "pl": "Całe mnóstwo kwiatów wpłynęło z salonu i tańczyły wszystkie razem: stokrotki z fiołkami, złocienie z konwalią, rezeda z groszkiem pachnącym, bławatki, bzy, bratki, róże — wszystkie się całowały i tańczyły, że rozkosz była patrzeć.",
+  "start": 1197.92
+ },
+ {
+  "i": 83,
+  "pl": "Na koniec księżyc pobladł i zmęczone kwiaty powiedziały sobie — Dobranoc!",
+  "start": 1217.49
+ },
+ {
+  "i": 84,
+  "pl": "Ida także cichutko powróciła do łóżeczka, wsunęła się pod kołderkę i zasnęła. Wtedy śniło jej się znowu wszystko, co widziała.",
+  "start": 1226.53
+ },
+ {
+  "i": 85,
+  "pl": "Nazajutrz z rana pobiegła natychmiast do stolika z zabawkami zobaczyć, co robią kwiaty w łóżku Zosi. Odsunęła firankę — leżały spokojnie, ale zupełnie zwiędły. Zosia była w szufladzie, gdzie ją ułożyła wczoraj, tylko okropnie zaspana.",
+  "start": 1238.8
+ },
+ {
+  "i": 86,
+  "pl": "— Czy pamiętasz, co mi miałaś dziś powiedzieć? — spytała Ida.",
+  "start": 1260.67
+ },
+ {
+  "i": 87,
+  "pl": "Ale Zosia zrobiła, bardzo niemądrą minę i nie odpowiedziała ani słówka.",
+  "start": 1266.3
+ },
+ {
+  "i": 88,
+  "pl": "— Wcale nie jesteś dobra — rzekła Ida — przecież wszystkie tańczyły z tobą!",
+  "start": 1274.09
+ },
+ {
+  "i": 89,
+  "pl": "Odwróciła się od lalki, wzięła bardzo ładne pudełko papierowe, malowane i włożyła w nie zwiędłe kwiaty.",
+  "start": 1281.51
+ },
+ {
+  "i": 90,
+  "pl": "— Będziecie miały prześliczną trumienkę — powiedziała. — Chłopcy przyjdą po południu i pomogą mi was pochować w ogrodzie, obok kanarka, żebyście obudziły się w lecie jeszcze piękniejsze niż teraz.",
+  "start": 1291.43
+ },
+ {
+  "i": 91,
+  "pl": "„Chłopcy” — byli to mali kuzynkowie Idy, Janek i Stefan. Dostali właśnie od ojca bardzo piękne nowe łuki i przyszli je pokazać Idalce. Dziewczynka opowiedziała im zaraz historię zmarłych kwiatów, więc zajęli się ich pogrzebem.",
+  "start": 1309.61
+ },
+ {
+  "i": 92,
+  "pl": "Obaj szli naprzód, każdy z łukiem na ramieniu, a Idalka za nimi, niosąc kwiaty w ładnym pudełku. W ogrodzie wykopali dół pod drzewem, dziewczynka pocałowała kwiaty, potem złożyła pudełeczko w ziemi i usypali nad nim niewielką mogiłę.",
+  "start": 1330.65
+ },
+ {
+  "i": 93,
+  "pl": "Na pożegnanie chłopcy wystrzelili z łuków, gdyż nie mieli armat, ani innej broni.",
+  "start": 1351.94
+ }
+];
+
+/* ===================================================================== */
+/* 2. STATE                                                             */
+/* ===================================================================== */
+const audio = document.getElementById("audio");
+const rowsEl = document.getElementById("rows");
+const outEl = document.getElementById("out");
+const nowEl = document.getElementById("tnow");
+const durEl = document.getElementById("tdur");
+const counterEl = document.getElementById("counter");
+const seekEl = document.getElementById("seek");
+const playBtn = document.getElementById("play");
+const toastEl = document.getElementById("toast");
+
+const stamps = SECTIONS.map((s) => (s.start == null ? null : Number(s.start)));
+const history = [];
+let cursor = 0;          // row that receives the next Space press
+let raf = 0;
+
+const fmt = (s, tenths) => {
+  if (!isFinite(s)) s = 0;
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return m + ":" + (tenths ? sec.toFixed(1).padStart(4, "0") : String(Math.floor(sec)).padStart(2, "0"));
+};
+const fmt2 = (s) => (s == null ? "—" : s.toFixed(2) + "s");
+const preview = (t, n = 46) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+const firstWords = (t, n = 6) => t.split(/\s+/).slice(0, n).join(" ");
+
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+}
+
+/* ===================================================================== */
+/* 3. RENDER                                                            */
+/* ===================================================================== */
+function render() {
+  rowsEl.textContent = "";
+  SECTIONS.forEach((s, i) => {
+    const li = document.createElement("li");
+    li.className = "row" + (i === cursor ? " active" : "") + (stamps[i] == null ? " empty" : "");
+    li.dataset.i = String(i);
+
+    const idx = document.createElement("span");
+    idx.className = "idx";
+    idx.textContent = String(i + 1);
+
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    txt.textContent = preview(s.pl);
+    txt.title = s.pl;
+
+    const val = document.createElement("span");
+    val.className = "val";
+    val.textContent = fmt2(stamps[i]);
+
+    const inp = document.createElement("input");
+    inp.className = "t";
+    inp.type = "number";
+    inp.step = "0.01";
+    inp.min = "0";
+    inp.value = stamps[i] == null ? "" : stamps[i].toFixed(2);
+    inp.setAttribute("aria-label", "start time for section " + (i + 1));
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("change", () => {
+      const v = parseFloat(inp.value);
+      pushHistory(i);
+      stamps[i] = isFinite(v) ? Math.max(0, v) : null;
+      render();
+      updateOutput();
+    });
+
+    const stamp = document.createElement("button");
+    stamp.type = "button";
+    stamp.className = "stamp";
+    stamp.textContent = "⏺";
+    stamp.title = "Stamp the playhead into this row";
+    stamp.addEventListener("click", (e) => { e.stopPropagation(); stampRow(i); });
+
+    li.append(idx, txt, val, inp, stamp);
+    li.addEventListener("click", () => { cursor = i; seekTo(stamps[i]); render(); });
+    rowsEl.appendChild(li);
+  });
+  counterEl.textContent = stamps.filter((v) => v != null).length;
+}
+
+function seekTo(t) {
+  if (t == null) return;
+  if (audio.readyState >= 1) audio.currentTime = Math.max(0, t);
+}
+
+/* ===================================================================== */
+/* 4. STAMPING                                                          */
+/* ===================================================================== */
+function pushHistory(i) {
+  history.push({ i, prev: stamps[i] });
+  if (history.length > 200) history.shift();
+}
+
+function stampRow(i) {
+  if (audio.readyState < 1) { toast("Audio not loaded"); return; }
+  pushHistory(i);
+  stamps[i] = Math.round(audio.currentTime * 100) / 100;
+  cursor = Math.min(SECTIONS.length - 1, i + 1);
+  render();
+  updateOutput();
+  const active = rowsEl.querySelector('li.row.active');
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+function undo() {
+  const last = history.pop();
+  if (!last) { toast("Nothing to undo"); return; }
+  stamps[last.i] = last.prev;
+  cursor = last.i;
+  render();
+  updateOutput();
+  toast("Undone row " + (last.i + 1));
+}
+
+/* ===================================================================== */
+/* 5. OUTPUT                                                            */
+/* ===================================================================== */
+function updateOutput() {
+  const width = String(SECTIONS.length - 1).length;
+  const lines = ["const AUDIO_TIMES = ["];
+  stamps.forEach((t, i) => {
+    const value = t == null ? "null" : t.toFixed(2);
+    lines.push(`  ${(value + ",").padEnd(8)} // [${String(i).padStart(width)}] "${firstWords(SECTIONS[i].pl)}…"`);
+  });
+  lines.push("];");
+  outEl.textContent = lines.join("\n");
+}
+
+/* ===================================================================== */
+/* 6. TRANSPORT                                                         */
+/* ===================================================================== */
+function refreshPlayLabel() {
+  playBtn.textContent = audio.paused ? "▶ Play" : "⏸ Pause";
+}
+
+function tick() {
+  if (audio.paused) return;
+  nowEl.textContent = fmt(audio.currentTime, true);
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    seekEl.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+playBtn.addEventListener("click", () => {
+  if (audio.paused) audio.play().catch(() => toast("Cannot play — load the MP3 first"));
+  else audio.pause();
+});
+audio.addEventListener("play", () => { refreshPlayLabel(); tick(); });
+audio.addEventListener("pause", () => { refreshPlayLabel(); cancelAnimationFrame(raf); nowEl.textContent = fmt(audio.currentTime, true); });
+audio.addEventListener("ended", refreshPlayLabel);
+
+audio.addEventListener("loadedmetadata", () => { durEl.textContent = fmt(audio.duration); });
+
+seekEl.addEventListener("input", () => {
+  if (!isFinite(audio.duration)) return;
+  audio.currentTime = (Number(seekEl.value) / 1000) * audio.duration;
+  nowEl.textContent = fmt(audio.currentTime, true);
+});
+
+document.getElementById("file").addEventListener("change", (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (f) { audio.src = URL.createObjectURL(f); audio.load(); toast("Loaded " + f.name); }
+});
+
+document.getElementById("undo").addEventListener("click", undo);
+document.getElementById("markNext").addEventListener("click", () => stampRow(cursor));
+document.getElementById("clear").addEventListener("click", () => {
+  if (!confirm("Clear every timestamp?")) return;
+  stamps.forEach((_, i) => (stamps[i] = null));
+  history.length = 0;
+  cursor = 0;
+  render();
+  updateOutput();
+});
+
+document.getElementById("copy").addEventListener("click", async () => {
+  const text = outEl.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied AUDIO_TIMES");
+  } catch (e) {
+    // file:// fallback
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); toast("Copied AUDIO_TIMES"); }
+    catch (e2) { toast("Select the array and copy manually"); }
+    ta.remove();
+  }
+});
+
+document.getElementById("download").addEventListener("click", () => {
+  const blob = new Blob([outEl.textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "audio-times.js";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+/* --- theme ------------------------------------------------------------ */
+const themeBtn = document.getElementById("theme");
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  themeBtn.textContent = t === "dark" ? "☀️" : "🌙";
+  localStorage.setItem("helper.theme", t);
+}
+themeBtn.addEventListener("click", () =>
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+/* --- keyboard --------------------------------------------------------- */
+document.addEventListener("keydown", (ev) => {
+  const tag = (ev.target.tagName || "").toLowerCase();
+  if (tag === "input" && ev.target.type !== "range") return;
+  if (tag === "select" || tag === "textarea") return;
+
+  if (ev.code === "Space") {
+    ev.preventDefault();                 // never scroll the page
+    if (audio.paused) { playBtn.click(); return; }
+    stampRow(cursor);                    // playing -> tap on every boundary
+  } else if (ev.key === "Backspace") {
+    ev.preventDefault();
+    undo();
+  } else if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    cursor = Math.min(SECTIONS.length - 1, cursor + 1);
+    render();
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    cursor = Math.max(0, cursor - 1);
+    render();
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    seekTo(stamps[cursor]);
+    audio.play().catch(() => {});
+  } else if (ev.key === "p" || ev.key === "P") {
+    ev.preventDefault();
+    playBtn.click();
+  }
+});
+
+/* --- boot ------------------------------------------------------------- */
+applyTheme(localStorage.getItem("helper.theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+render();
+updateOutput();
+refreshPlayLabel();
+</script>
+</body>
+</html>

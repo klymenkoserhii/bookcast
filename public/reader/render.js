@@ -111,10 +111,29 @@ function render() {
     const uaLbl = document.createElement("span");
     uaLbl.className = "lbl";
     uaLbl.textContent = "Українська";
+    const uaRow = document.createElement("div");
+    uaRow.className = "ua-row";
     const uaP = document.createElement("p");
+    uaP.className = "ua-text";
     uaP.lang = "uk";
     setStudyText(uaP, unit.ua);
-    uaBox.append(uaLbl, uaP);
+    let uaBtn = null;
+    if (HAS_UA_AUDIO) {
+      uaBtn = document.createElement("button");
+      uaBtn.type = "button";
+      uaBtn.className = "play ua-play";
+      uaBtn.textContent = "▶";
+      const uaHasTime = uaStartOf(i) != null;
+      uaBtn.disabled = !uaHasTime;
+      uaBtn.title = uaHasTime
+        ? `Прослухати українську секцію ${i + 1} (${fmt(uaStartOf(i))}–${fmt(uaEndOf(i))})`
+        : "Немає часової позначки для української аудіосекції";
+      uaBtn.setAttribute("aria-label", uaBtn.title);
+      uaBtn.addEventListener("click", () => toggleUaSection(i));
+      uaRow.appendChild(uaBtn);
+    }
+    uaRow.appendChild(uaP);
+    uaBox.append(uaLbl, uaRow);
 
     /* --- progress hairline --- */
     const pbar = document.createElement("div");
@@ -141,7 +160,7 @@ function render() {
       toggleSection(i);
     });
 
-    els[i] = { card, btn, enChip, uaChip, enBox, uaBox, pbar: pbar.firstElementChild,
+    els[i] = { card, btn, uaBtn, enChip, uaChip, enBox, uaBox, pbar: pbar.firstElementChild,
                words: wordSpans, wordTimes: wordTimes };
     frag.appendChild(card);
   });
@@ -150,5 +169,6 @@ function render() {
 
   const timed = CHAPTER.filter((u) => u.start != null).length;
   statsEl.textContent =
-    `${CHAPTER.length} units · ${timed} timed sections · audio: ${AUDIO_URL}`;
+    `${CHAPTER.length} units · ${timed} timed sections · audio: ${AUDIO_URL}`
+    + (HAS_UA_AUDIO ? " · Ukrainian audio enabled" : "");
 }

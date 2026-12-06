@@ -28,3 +28,17 @@ function setProgressMode(mode) {
 
 progressEl.addEventListener("change", () => setProgressMode(progressEl.value));
 
+if (playModeEl) {
+  playModeEl.addEventListener("change", () => {
+    state.playMode = playModeEl.value === "pl" ? "pl" : "both";
+    store.set(LS.playMode, state.playMode);
+    updateContinuousButton();
+    if (state.uaPlaying && state.uaContinuous && state.playMode === "pl") {
+      const finishedIndex = state.uaIndex;
+      stopUaPlayback();
+      const next = nextPlayable(finishedIndex);
+      if (next !== -1) playSection(next);
+      else finishContinuousPlayback();
+    }
+  });
+}

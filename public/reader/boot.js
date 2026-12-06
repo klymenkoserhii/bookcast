@@ -21,12 +21,21 @@
   render();
   initDictionary();
 
-  // Progress display mode: shared across chapters, word mode needs timings.
+  // Section progress is always available; word mode needs an ASR word stream.
   // Word underline is the default; an explicit stored choice always wins.
-  progressCtl.hidden = !HAS_WORD_TIMES;
-  document.getElementById("progressHelp").hidden = !HAS_WORD_TIMES;
+  progressCtl.hidden = false;
+  const wordOption = progressEl.querySelector('option[value="word"]');
+  if (wordOption) wordOption.disabled = !HAS_WORD_TIMES;
+  document.getElementById("progressHelpText").textContent = HAS_WORD_TIMES
+    ? "in the header switches between section progress and underlining each word as it is spoken."
+    : "shows section progress; word-level timings are not available for this chapter.";
   const storedProgress = store.get(LS.progress);
   setProgressMode(HAS_WORD_TIMES && storedProgress !== "section" ? "word" : "section");
+
+  if (playModeCtl) playModeCtl.hidden = !HAS_UA_AUDIO;
+  const storedPlayMode = store.get(LS.playMode);
+  state.playMode = HAS_UA_AUDIO && storedPlayMode === "pl" ? "pl" : "both";
+  if (playModeEl) playModeEl.value = state.playMode;
 
   // Resume point: last played section, else last selected card (survives reload).
   const asIndex = (raw) => {
