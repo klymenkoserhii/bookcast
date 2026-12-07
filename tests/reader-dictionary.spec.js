@@ -7,9 +7,15 @@ const firebase = {
   app: 'export const initializeApp = () => ({});',
   auth: `
     export const getAuth = () => ({
-      currentUser: sessionStorage.getItem('dictionaryUser') ? { uid: 'reader' } : null,
+      get currentUser() {
+        return sessionStorage.getItem('dictionaryUser') ? { uid: 'reader' } : null;
+      },
     });
-    export const onAuthStateChanged = (auth, listener) => listener(auth.currentUser);
+    export function onAuthStateChanged(auth, listener) {
+      const notify = () => listener(auth.currentUser);
+      document.addEventListener('dictionary-auth-change', notify);
+      notify();
+    }
   `,
   firestore: `
     export const getFirestore = () => ({});
@@ -53,6 +59,25 @@ const firebase = {
       if (cap) docs = docs.slice(0, cap.value);
       return { docs, size: docs.length };
     }
+    export function onSnapshot(query, options, next, error) {
+      let active = true;
+      async function notify() {
+        const snapshots = await getDocsFromServer(query);
+        if (active) next({
+          ...snapshots,
+          metadata: { fromCache: document.documentElement.hasAttribute('data-dictionary-offline') },
+        });
+      }
+      const fail = () => error(new Error('Unavailable'));
+      document.addEventListener('dictionary-entries-change', notify);
+      document.addEventListener('dictionary-entries-error', fail);
+      notify();
+      return () => {
+        active = false;
+        document.removeEventListener('dictionary-entries-change', notify);
+        document.removeEventListener('dictionary-entries-error', fail);
+      };
+    }
     export async function runTransaction(_, operation) {
       if (document.documentElement.dataset.failDictionarySave) throw new Error('Unavailable');
       const writes = [];
@@ -66,6 +91,7 @@ const firebase = {
         if (data === null) localStorage.removeItem(ref);
         else localStorage.setItem(ref, JSON.stringify(data));
       }
+      document.dispatchEvent(new Event('dictionary-entries-change'));
       return result;
     }
   `,
@@ -73,7 +99,9 @@ const firebase = {
 
 async function mockFirebase(page, signedIn) {
   if (signedIn) {
-    await page.addInitScript(() => sessionStorage.setItem('dictionaryUser', 'reader'));
+    await page.addInitScript(() => {
+      if (location.protocol !== 'file:') sessionStorage.setItem('dictionaryUser', 'reader');
+    });
   }
   const requests = [];
   await page.route(/\/firebase-(app|auth|firestore)\.js$/, route => {
@@ -126,6 +154,9 @@ test('the signed-in pilot saves selected Polish text, retries failures and reope
 
   await page.reload();
   await expect(add).toBeVisible();
+  const mark = card.locator('.pl .dictionary-mark').filter({ hasText: /^rozgryzły$/ });
+  await mark.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('розкусити; збагнути');
   await add.focus();
   await page.keyboard.press('Space');
   await expect(polish).toHaveValue('');
@@ -135,6 +166,9 @@ test('the signed-in pilot saves selected Polish text, retries failures and reope
   await expect(dialog.getByRole('status')).toHaveText('You already saved this term: розкусити; збагнути');
   await dialog.getByRole('button', { name: 'Update my entry' }).click();
   await expect(dialog.getByRole('status')).toHaveText('Saved to the shared dictionary.');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await mark.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('збагнути');
 });
 
 test('signed-out readers see no dictionary controls', async ({ page }) => {
@@ -143,18 +177,148 @@ test('signed-out readers see no dictionary controls', async ({ page }) => {
   await expect(page.locator('#u-1 .dictionary-add')).toBeAttached();
   await expect(page.getByRole('button', { name: 'Add word' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Shared dictionary' })).toHaveCount(0);
+  await expect(page.locator('.dictionary-mark')).toHaveCount(0);
 });
 
-test('only opted-in hosted chapters load Firebase for the dictionary', async ({ page }) => {
+test('all hosted books offer the dictionary; vocabulary pages and local files do not load Firebase', async ({ page }) => {
   const requests = await mockFirebase(page, true);
-  await page.goto('/scena-teatralna-trojki/chapter-01.html');
-  await expect(page.locator('#u-1 .play')).toBeEnabled();
-  await expect(page.locator('.dictionary-add')).toHaveCount(0);
+  const books = [
+    'andersen-basnie', 'conrad-tajny-agent', 'lalka', 'lalka-2',
+    'pies-baskervilleow', 'poe-zloty-zuk', 'scena-teatralna-trojki',
+  ];
+  for (const book of books) {
+    await page.goto(`/${book}/chapter-01.html`);
+    await expect(page.getByRole('button', { name: 'Shared dictionary' })).toBeVisible();
+    await expect(page.locator('#u-1').getByRole('button', { name: 'Add word' })).toBeVisible();
+  }
+  expect(new Set(requests)).toEqual(new Set(['app', 'auth', 'firestore']));
+  requests.length = 0;
+
+  await page.goto('/scena-teatralna-trojki/chapter-02.vocab.html');
+  await expect(page.getByRole('button', { name: 'Shared dictionary' })).toHaveCount(0);
 
   await page.goto(pathToFileURL(resolve('public', `.${pilot}`)).href);
-  await expect(page.locator('#u-1 .play')).toBeEnabled();
+  await expect(page.locator('#u-1 .pl-row .play')).toBeEnabled();
   await expect(page.locator('.dictionary-add')).toHaveCount(0);
   expect(requests).toEqual([]);
+});
+
+test('chapter dictionary marks track signed-in entries, matching whole words and longest phrases', async ({ page }) => {
+  await mockFirebase(page, true);
+  await page.addInitScript(() => {
+    for (const [term, book, translation = 'переклад'] of [
+      ['CHECKLISTA', 'scena-teatralna-trojki'],
+      ['check', 'scena-teatralna-trojki'],
+      ['kawka', 'scena-teatralna-trojki'],
+      ['kawka, checklista', 'scena-teatralna-trojki', 'кава, контрольний список'],
+      ['leży', 'another-book'],
+      ['lezy', 'scena-teatralna-trojki'],
+    ]) {
+      localStorage.setItem('dictionaryEntries/' + term, JSON.stringify({
+        term, termKey: term.toLowerCase(), book, chapter: 2, unit: 4, translation,
+      }));
+    }
+  });
+  await page.goto(`${pilot}#u-4`);
+  const marks = page.locator('.dictionary-mark');
+  const checklist = marks.filter({ hasText: /^checklista$/ });
+  const atStart = page.locator('#u-4 .pl');
+  await expect(checklist).toHaveCount(2);
+  await expect(atStart.locator('.dictionary-mark').filter({ hasText: /^kawka,$/ })).toHaveCount(1);
+  await expect(marks.filter({ hasText: /^(check|leży)$/ })).toHaveCount(0);
+  await atStart.locator('.dictionary-mark').filter({ hasText: /^checklista$/ }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('кава, контрольний список');
+
+  await page.evaluate(() => {
+    localStorage.removeItem('dictionaryEntries/CHECKLISTA');
+    localStorage.removeItem('dictionaryEntries/kawka, checklista');
+    localStorage.setItem('dictionaryEntries/paszporcik', JSON.stringify({
+      term: 'paszporcik', termKey: 'paszporcik', book: 'scena-teatralna-trojki',
+      chapter: 2, unit: 4, translation: 'паспорт',
+    }));
+    document.dispatchEvent(new Event('dictionary-entries-change'));
+  });
+  await expect(checklist).toHaveCount(0);
+  await expect(atStart.locator('.dictionary-mark').filter({ hasText: /^paszporcik$/ })).toBeVisible();
+  await expect(atStart).toContainText('kawka, checklista, paszporcik leży');
+
+  await page.evaluate(() => {
+    localStorage.setItem('dictionaryEntries/lista', JSON.stringify({
+      term: 'lista kontrolna', termKey: 'lista kontrolna', sourceText: 'checklista',
+      book: 'scena-teatralna-trojki', chapter: 2, unit: 4, translation: 'контрольний список',
+    }));
+    document.dispatchEvent(new Event('dictionary-entries-change'));
+  });
+  await expect(checklist).toHaveCount(1);
+  await expect(atStart.locator('.dictionary-mark').filter({ hasText: /^checklista$/ })).toBeVisible();
+
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-dictionary-offline', '');
+    document.dispatchEvent(new Event('dictionary-entries-change'));
+  });
+  await expect(marks).toHaveCount(0);
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute('data-dictionary-offline');
+    document.dispatchEvent(new Event('dictionary-entries-change'));
+  });
+  await expect(atStart.locator('.dictionary-mark').filter({ hasText: /^paszporcik$/ })).toBeVisible();
+  await page.evaluate(() => {
+    sessionStorage.removeItem('dictionaryUser');
+    document.dispatchEvent(new Event('dictionary-auth-change'));
+  });
+  await expect(marks).toHaveCount(0);
+  await page.evaluate(() => {
+    sessionStorage.setItem('dictionaryUser', 'reader');
+    document.dispatchEvent(new Event('dictionary-auth-change'));
+  });
+  await expect(checklist).toHaveCount(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('dictionary-entries-error')));
+  await expect(marks).toHaveCount(0);
+});
+
+test('dictionary tooltips show distinct Ukrainian glosses without affecting selection or timed words', async ({ page }) => {
+  await mockFirebase(page, true);
+  await page.addInitScript(() => {
+    ['контрольний список', 'перелік перевірок', 'контрольний список'].forEach((translation, i) => {
+      localStorage.setItem(`dictionaryEntries/tooltip-${i}`, JSON.stringify({
+        term: 'checklista', termKey: 'checklista', translation,
+        book: 'scena-teatralna-trojki', chapter: 2, unit: 4,
+      }));
+    });
+  });
+  await page.goto(`${pilot}#u-4`);
+  const card = page.locator('#u-4');
+  const mark = card.locator('.pl .dictionary-mark').filter({ hasText: /^checklista$/ });
+  await expect(mark).toBeVisible();
+  const tooltip = page.locator(`#${await mark.getAttribute('aria-describedby')}`);
+
+  await mark.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip.locator('div')).toHaveText(['контрольний список', 'перелік перевірок']);
+  await expect(card.locator('.pl')).not.toContainText('контрольний список');
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+
+  await mark.focus();
+  await expect(tooltip).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tooltip).toBeHidden();
+  await expect(mark).toBeFocused();
+
+  await mark.evaluate(node => {
+    const word = node.closest('.w');
+    const unit = els[3];
+    updateWord(3, unit.wordTimes[unit.words.indexOf(word)][0]);
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  await expect(card.locator('.w.is-current .dictionary-mark')).toHaveText('checklista');
+  await card.getByRole('button', { name: 'Add word' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add word' }).getByLabel('Polish term')).toHaveValue('checklista');
 });
 
 test('signed-in readers can browse shared glosses, manage their own, and return to a passage', async ({ page }) => {
@@ -177,8 +341,8 @@ test('signed-in readers can browse shared glosses, manage their own, and return 
       localStorage.setItem(`dictionaryEntries/${id}`, JSON.stringify({ ...entry, translation, unit }));
       localStorage.setItem(`dictionaryEntryOwners/${id}`, JSON.stringify({ uid }));
     }
-    localStorage.setItem('dictionaryEntries/tlo', JSON.stringify({
-      ...entry, term: 'tło', termKey: 'tło', translation: 'тло', book: 'lalka-2',
+    localStorage.setItem('dictionaryEntries/wokulski', JSON.stringify({
+      ...entry, term: 'Wokulski', termKey: 'wokulski', translation: 'Вокульський', book: 'lalka-2', unit: 1,
     }));
   });
 
@@ -197,11 +361,11 @@ test('signed-in readers can browse shared glosses, manage their own, and return 
   await expect(shared).toBeVisible();
   await expect(shared.getByRole('button')).toHaveCount(0);
   await expect(panel.getByRole('link', { name: /lalka 2/ })).toHaveAttribute(
-    'href', '../lalka-2/chapter-02.html#u-145');
+    'href', '../lalka-2/chapter-02.html#u-1');
 
   await search.fill('ROZGRY');
   await search.press('Enter');
-  await expect(panel.getByText('тло', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('Вокульський', { exact: true })).toHaveCount(0);
   await expect(shared).toBeVisible();
   await panel.getByLabel('My entries').check();
   await expect(shared).toHaveCount(0);
@@ -223,4 +387,14 @@ test('signed-in readers can browse shared glosses, manage their own, and return 
   await expect(page.locator('#u-144')).toHaveClass(/is-selected/);
   await expect(panel).toBeHidden();
   await expect(open).toBeFocused();
+
+  await open.click();
+  await search.fill('');
+  await search.press('Enter');
+  await panel.getByRole('link', { name: /lalka 2/ }).click();
+  await expect(page).toHaveURL(/\/lalka-2\/chapter-02\.html#u-1$/);
+  const first = page.locator('#u-1');
+  await expect(first).toHaveClass(/is-selected/);
+  await first.locator('.dictionary-mark').filter({ hasText: /^Wokulski$/ }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Вокульський');
 });

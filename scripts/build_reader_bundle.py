@@ -27,6 +27,7 @@ SOURCES = (
     "controls-common.js",
     "keyboard.js",
     "dictionary-browser.js",
+    "dictionary-marks.js",
     "dictionary.js",
     "boot.js",
 )

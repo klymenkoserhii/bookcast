@@ -1,4 +1,4 @@
-function positionFootnoteTooltip(reference, tooltip) {
+function positionReaderTooltip(reference, tooltip) {
   const refRect = reference.getBoundingClientRect();
   const tipRect = tooltip.getBoundingClientRect();
   const left = Math.max(12, Math.min(
@@ -110,8 +110,8 @@ function setStudyText(element, text) {
       appendTooltipText(translation, note.translation);
       tooltip.appendChild(translation);
       sup.appendChild(tooltip);
-      sup.addEventListener("mouseenter", () => positionFootnoteTooltip(sup, tooltip));
-      sup.addEventListener("focus", () => positionFootnoteTooltip(sup, tooltip));
+      sup.addEventListener("mouseenter", () => positionReaderTooltip(sup, tooltip));
+      sup.addEventListener("focus", () => positionReaderTooltip(sup, tooltip));
     } else {
       sup.textContent = display;
     }

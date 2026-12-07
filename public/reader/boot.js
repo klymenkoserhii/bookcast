@@ -26,9 +26,12 @@
   progressCtl.hidden = false;
   const wordOption = progressEl.querySelector('option[value="word"]');
   if (wordOption) wordOption.disabled = !HAS_WORD_TIMES;
-  document.getElementById("progressHelpText").textContent = HAS_WORD_TIMES
-    ? "in the header switches between section progress and underlining each word as it is spoken."
-    : "shows section progress; word-level timings are not available for this chapter.";
+  const progressHelpText = document.getElementById("progressHelpText");
+  if (progressHelpText) {
+    progressHelpText.textContent = HAS_WORD_TIMES
+      ? "in the header switches between section progress and underlining each word as it is spoken."
+      : "shows section progress; word-level timings are not available for this chapter.";
+  }
   const storedProgress = store.get(LS.progress);
   setProgressMode(HAS_WORD_TIMES && storedProgress !== "section" ? "word" : "section");
 

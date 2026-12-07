@@ -1,9 +1,3 @@
-// Chapters opt in by published book slug and filename. Rebuild the reader bundle
-// after changing this list; neither new nor existing chapter HTML needs hand edits.
-const dictionaryChapters = new Set([
-  "scena-teatralna-trojki/chapter-02.html",
-]);
-
 function selectedDictionaryText() {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
@@ -95,10 +89,11 @@ function addDictionaryControls(book, chapter, db, firestore, auth, authSdk) {
       const uid = auth.currentUser?.uid;
       if (!uid || dialog.open) return;
       const selected = selectedDictionaryText() ?? captured;
-      session = { uid, button, unit: i + 1, previous: null };
+      const sourceText = selected?.card === card ? selected.term : "";
+      session = { uid, button, unit: i + 1, sourceText, previous: null };
       captured = null;
       form.reset();
-      term.value = selected?.card === card ? selected.term : "";
+      term.value = sourceText;
       term.setCustomValidity("");
       translation.setCustomValidity("");
       term.readOnly = translation.readOnly = false;
@@ -143,10 +138,14 @@ function addDictionaryControls(book, chapter, db, firestore, auth, authSdk) {
     save.disabled = cancel.disabled = term.readOnly = translation.readOnly = true;
     status.textContent = "Saving…";
     try {
-      const existing = await saveDictionaryWord(db, firestore, draft.uid, {
+      const entry = {
         term: polish, termKey: dictionaryTermKey(polish),
         translation: ukrainian, book, chapter, unit: draft.unit,
-      }, draft.previous);
+      };
+      if (draft.sourceText && dictionaryTermKey(draft.sourceText) !== entry.termKey) {
+        entry.sourceText = draft.sourceText;
+      }
+      const existing = await saveDictionaryWord(db, firestore, draft.uid, entry, draft.previous);
       if (session !== draft) return;
       if (existing) {
         draft.previous = existing;
@@ -181,8 +180,10 @@ function addDictionaryControls(book, chapter, db, firestore, auth, authSdk) {
 
 async function initDictionary() {
   if (!/^https?:$/.test(location.protocol) || !window.isSecureContext) return;
-  const path = /\/([a-z0-9-]+)\/(chapter-(\d+))(?:\.html)?$/.exec(location.pathname);
-  if (!path || !dictionaryChapters.has(`${path[1]}/${path[2]}.html`)) return;
+  const path = /\/([a-z0-9-]+)\/chapter-(\d+)(?:\.html)?$/.exec(location.pathname);
+  if (!path) return;
+  const [, book, chapterNumber] = path;
+  const chapter = Number(chapterNumber);
   try {
     const [{ initializeApp }, authSdk, firestore] = await Promise.all([
       import("https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js"),
@@ -201,9 +202,9 @@ async function initDictionary() {
     });
     const db = firestore.getFirestore(app);
     const auth = authSdk.getAuth(app);
-    const chapter = Number(path[3]);
-    addDictionaryControls(path[1], chapter, db, firestore, auth, authSdk);
-    addDictionaryBrowser(path[1], chapter, db, firestore, auth, authSdk);
+    addDictionaryControls(book, chapter, db, firestore, auth, authSdk);
+    addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk);
+    addDictionaryMarks(book, chapter, db, firestore, auth, authSdk);
   } catch (error) {
     console.warn("Shared dictionary is unavailable.", error);
   }
