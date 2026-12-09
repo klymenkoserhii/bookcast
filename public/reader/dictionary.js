@@ -204,7 +204,8 @@ async function initDictionary() {
     const auth = authSdk.getAuth(app);
     addDictionaryControls(book, chapter, db, firestore, auth, authSdk);
     addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk);
-    addDictionaryMarks(book, chapter, db, firestore, auth, authSdk);
+    const refreshCues = addDictionaryAudioControls(auth, authSdk);
+    addDictionaryMarks(book, chapter, db, firestore, auth, authSdk, refreshCues);
   } catch (error) {
     console.warn("Shared dictionary is unavailable.", error);
   }

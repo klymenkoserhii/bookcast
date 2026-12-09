@@ -219,6 +219,7 @@ const LS = { theme: "reader.theme", volume: "reader.volume", rate: "reader.rate"
              collapsed: "reader.collapsed",
              progress: "reader.progress",
              playMode: "reader.playMode",
+             dictionaryAudio: "reader.dictionaryAudio",
              selected: "reader.selected:" + PAGE, last: "reader.last:" + PAGE };
 
 
@@ -235,6 +236,9 @@ const state = {
   uaOpen: false,
   progress: "section", // progress display mode: "section" hairline or "word" underline
   wordEl: null,        // <span class="w"> currently underlined
+  dictionaryCues: [],  // timed dictionary clips by Polish unit, empty when disabled
+  dictionaryTime: null,
+  dictionaryClip: null,
   selected: null,     // card picked as the next starting point
   lastIndex: null,    // last section that was actually played
   uaIndex: null,      // Ukrainian narration unit currently playing
@@ -511,6 +515,8 @@ function selectCard(i, opts) {
 function stop(resetButton = true) {
   state.playing = false;
   state.index = null;
+  state.dictionaryTime = null;
+  stopDictionaryClip();
   cancelAnimationFrame(state.raf);
   clearWord();
   audio.pause();
@@ -609,8 +615,10 @@ function playSection(i) {
   // Already inside this section and audible: pressing Continuous again (or
   // re-pressing play) must let the audio keep flowing instead of rewinding.
   const resumeInPlace = state.playing && state.index === i;
+  if (resumeInPlace && state.dictionaryClip) return;
 
   state.index = i;
+  if (!resumeInPlace) state.dictionaryTime = null;
   state.playing = true;
   state.endAt = endOf(i);
   // Remember where the listener is, so Continuous play can resume here later.
@@ -666,11 +674,85 @@ function tick() {
   els[i].card.style.setProperty("--p", pct.toFixed(1) + "%");
   if (state.progress === "word") updateWord(i, t);
 
-  if (t >= state.endAt - 0.03) {
-    onSegmentEnd();
-    return;
+  if (!checkPolishBoundary()) state.raf = requestAnimationFrame(tick);
+}
+
+function checkPolishBoundary() {
+  if (state.dictionaryClip) return true;
+  const t = audio.currentTime;
+  const previous = state.dictionaryTime;
+  state.dictionaryTime = t;
+  const cues = state.dictionaryCues[state.index] ?? [];
+  if (!audio.seeking && previous != null && t > previous) {
+    // Drop late cues (for example after background throttling) instead of
+    // interrupting narration for a term that has already passed.
+    const cue = cues.find(({ end }) => end > previous && end <= t
+      && end <= state.endAt && t - end <= 0.2);
+    if (cue) {
+      playDictionaryClip(cue.key);
+      return true;
+    }
   }
-  state.raf = requestAnimationFrame(tick);
+  if (t < state.endAt - 0.03 || cues.some(({ end }) => end > t && end <= state.endAt)) return false;
+  cancelAnimationFrame(state.raf);
+  onSegmentEnd();
+  return true;
+}
+
+function stopDictionaryClip() {
+  const clip = state.dictionaryClip;
+  if (!clip) return;
+  state.dictionaryClip = null;
+  clearTimeout(clip.timeout);
+  clip.events.abort();
+  clip.player.pause();
+  clip.player.removeAttribute("src");
+  clip.player.load();
+}
+
+function finishDictionaryClip(clip) {
+  if (state.dictionaryClip !== clip) return;
+  stopDictionaryClip();
+  if (!state.playing) return;
+  const boundaryHandled = checkPolishBoundary();
+  if (!state.playing || state.dictionaryClip) return;
+  const index = state.index;
+  audio.play().catch(error => {
+    if (error.name === "AbortError" || state.index !== index || !state.playing || !audio.paused) return;
+    state.continuous = false;
+    stop();
+    showBanner();
+  });
+  if (!boundaryHandled) tick();
+}
+
+function playDictionaryClip(key) {
+  const player = new Audio();
+  const events = new AbortController();
+  const clip = { player, events, timeout: null };
+  const options = { signal: events.signal };
+  const finish = () => finishDictionaryClip(clip);
+  const watchBuffering = () => {
+    clearTimeout(clip.timeout);
+    clip.timeout = setTimeout(finish, 3000);
+  };
+  player.addEventListener("playing", () => clearTimeout(clip.timeout), options);
+  player.addEventListener("waiting", watchBuffering, options);
+  player.addEventListener("ended", finish, options);
+  player.addEventListener("error", finish, options);
+  player.addEventListener("pause", () => {
+    if (player.ended) return;
+    state.continuous = false;
+    stop();
+  }, options);
+
+  state.dictionaryClip = clip;
+  cancelAnimationFrame(state.raf);
+  audio.pause();
+  player.volume = state.volume;
+  player.src = dictionaryAudioUrl(`${key}.webm`);
+  watchBuffering();
+  player.play().catch(finish);
 }
 
 /**
@@ -681,6 +763,7 @@ function tick() {
  */
 function advanceSection(i) {
   state.index = i;
+  state.dictionaryTime = audio.currentTime;
   state.playing = true;
   state.endAt = endOf(i);
   // Remember where the listener is, so Continuous play can resume here later.
@@ -759,6 +842,7 @@ function fmtRate(r) {
 volumeEl.addEventListener("input", () => {
   state.volume = Number(volumeEl.value) / 100;
   audio.volume = state.volume;
+  if (state.dictionaryClip) state.dictionaryClip.player.volume = state.volume;
   volumeOut.textContent = volumeEl.value + "%";
   store.set(LS.volume, volumeEl.value);
 });
@@ -950,8 +1034,12 @@ audio.addEventListener("timeupdate", () => {
   // Safety net for background tabs, where requestAnimationFrame is throttled:
   // timeupdate still fires, so section boundaries keep working.
   if (state.playing && state.index != null && audio.currentTime >= state.endAt - 0.03) {
-    onSegmentEnd();
+    checkPolishBoundary();
   }
+});
+audio.addEventListener("seeking", () => {
+  state.dictionaryTime = null;
+  if (state.dictionaryClip) finishDictionaryClip(state.dictionaryClip);
 });
 audio.addEventListener("loadedmetadata", () => {
   clockEl.textContent = fmt(0) + " / " + fmt(audio.duration);
@@ -963,7 +1051,7 @@ audio.addEventListener("loadedmetadata", () => {
 // Guard: switching sections calls pause() and play() back-to-back, and the
 // queued "pause" event must not cancel the section that just started.
 audio.addEventListener("pause", () => {
-  if (!audio.paused) return;
+  if (!audio.paused || state.dictionaryClip) return;
   if (state.playing) {
     cancelAnimationFrame(state.raf);
     state.playing = false;
@@ -977,7 +1065,7 @@ audio.addEventListener("pause", () => {
 // --- keyboard.js ---
 let focusIndex = 0;
 document.addEventListener("keydown", (ev) => {
-  if (ev.target.closest?.("dialog[open], .dictionary-add, .dictionary-open")) return;
+  if (ev.target.closest?.("dialog[open], .dictionary-add, .dictionary-open, .dictionary-audio-toggle")) return;
   const tag = (ev.target.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -1091,6 +1179,7 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
   dialog.innerHTML = `
     <header class="dictionary-browser-header">
       <h2 id="dictionary-browser-title">Shared dictionary</h2>
+      <button class="ctl dictionary-export" type="button">Export audio list</button>
       <button class="ctl dictionary-close" type="button">Close</button>
     </header>
     <form class="dictionary-filters" role="search">
@@ -1106,7 +1195,8 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
         <label><input type="radio" name="entries" value="mine"> My entries</label>
       </fieldset>
     </form>
-    <p class="dictionary-status" role="status"></p>
+    <p class="dictionary-status dictionary-export-status" role="status"></p>
+    <p class="dictionary-status dictionary-results-status" role="status"></p>
     <div class="dictionary-results"></div>
     <button class="ctl dictionary-more" type="button" hidden>Load more</button>
     <button class="ctl dictionary-retry" type="button" hidden>Retry</button>`;
@@ -1115,19 +1205,63 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
   const filters = dialog.querySelector(".dictionary-filters");
   const search = filters.elements.namedItem("term");
   const results = dialog.querySelector(".dictionary-results");
-  const status = dialog.querySelector("[role=status]");
+  const status = dialog.querySelector(".dictionary-results-status");
+  const exportButton = dialog.querySelector(".dictionary-export");
+  const exportStatus = dialog.querySelector(".dictionary-export-status");
   const more = dialog.querySelector(".dictionary-more");
   const retry = dialog.querySelector(".dictionary-retry");
   let activeView = null;
   let ownerIds = null;
   let myEntries = null;
+  let exportRequest = null;
 
   function resetView() {
     activeView = null;
     ownerIds = myEntries = null;
     results.replaceChildren();
     status.textContent = "";
+    exportRequest = null;
+    exportButton.disabled = false;
+    exportStatus.textContent = "";
   }
+
+  exportButton.addEventListener("click", async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !dialog.open || exportRequest) return;
+    const request = exportRequest = {};
+    const isCurrentExport = () => exportRequest === request && dialog.open && auth.currentUser?.uid === uid;
+    exportButton.disabled = true;
+    exportStatus.textContent = "Exporting audio list…";
+    try {
+      const pairs = new Map();
+      let cursor = null;
+      do {
+        const { docs, next } = await dictionarySharedPage(db, firestore, "", cursor);
+        if (!isCurrentExport()) return;
+        for (const snapshot of docs) {
+          const { term, translation } = snapshot.data();
+          pairs.set(JSON.stringify([term, translation]), { term, translation });
+        }
+        cursor = next;
+      } while (cursor);
+      const blob = new Blob([JSON.stringify([...pairs.values()], null, 2) + "\n"], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "dictionary-pairs.json";
+      dialog.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      exportStatus.textContent = `Exported ${pairs.size} pairs.`;
+    } catch {
+      if (isCurrentExport()) exportStatus.textContent = "Couldn’t export the audio list. Please try again.";
+    } finally {
+      if (exportRequest === request) {
+        exportRequest = null;
+        exportButton.disabled = false;
+      }
+    }
+  });
 
   function refresh(message = "") {
     const uid = auth.currentUser?.uid;
@@ -1303,6 +1437,100 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
 }
 ;
 
+// --- dictionary-audio.js ---
+function dictionaryAudioUrl(file) {
+  return new URL(`../dictionary/audio/${file}`, location.href).href;
+}
+
+async function dictionaryClipKey(term, translation) {
+  const pair = [term.normalize("NFC"), translation.normalize("NFC")];
+  const bytes = new TextEncoder().encode(JSON.stringify(pair));
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function resolveDictionaryAudioCues(matchesByUnit, available) {
+  const keys = new Map();
+  async function clipFor(pairs) {
+    const candidates = await Promise.all(pairs.map(([term, translation]) => {
+      const signature = JSON.stringify([term, translation]);
+      if (!keys.has(signature)) keys.set(signature, dictionaryClipKey(term, translation));
+      return keys.get(signature);
+    }));
+    return candidates.sort().find(key => available.has(key));
+  }
+
+  return Promise.all(matchesByUnit.map(async matches => {
+    const cues = await Promise.all(matches.map(async ({ end, pairs }) => {
+      const key = await clipFor(pairs);
+      return key ? { end, key } : null;
+    }));
+    return cues.filter(Boolean).sort((a, b) => a.end - b.end);
+  }));
+}
+
+async function loadDictionaryAudioManifest() {
+  const response = await fetch(dictionaryAudioUrl("manifest.json"), { cache: "no-cache" });
+  if (!response.ok) throw new Error("Dictionary audio manifest is unavailable");
+  const { version, clips } = await response.json();
+  if (version !== 1 || !Array.isArray(clips)) throw new Error("Unsupported dictionary audio manifest");
+  return new Set(clips.filter(key => typeof key === "string" && /^[a-f0-9]{64}$/.test(key)));
+}
+
+function addDictionaryAudioControls(auth, authSdk) {
+  if (!HAS_WORD_TIMES) return undefined;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "ctl dictionary-audio-toggle";
+  toggle.textContent = "Play dictionary clips";
+  toggle.title = "Play saved Polish–Ukrainian clips after marked terms in the narration";
+  toggle.hidden = true;
+  toggle.setAttribute("aria-pressed", "false");
+  continuousEl.insertAdjacentElement("afterend", toggle);
+  let enabled = false;
+  let uid;
+  let manifest;
+  let revision = 0;
+
+  async function refreshCues() {
+    const request = ++revision;
+    state.dictionaryCues = [];
+    if (!enabled) return;
+    const loading = manifest ??= loadDictionaryAudioManifest();
+    try {
+      const available = await loading;
+      if (request !== revision || !available.size) return;
+      const cues = await resolveDictionaryAudioCues(els.map(entry => entry.dictionaryMatches ?? []), available);
+      if (request === revision) state.dictionaryCues = cues;
+    } catch {
+      if (manifest === loading) manifest = undefined;
+    }
+  }
+
+  function setEnabled(on) {
+    enabled = on;
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.classList.toggle("is-on", on);
+    refreshCues();
+    if (state.dictionaryClip) finishDictionaryClip(state.dictionaryClip);
+  }
+
+  toggle.addEventListener("click", () => {
+    if (!uid) return;
+    setEnabled(!enabled);
+    store.set(LS.dictionaryAudio, enabled ? "1" : "0");
+  });
+  authSdk.onAuthStateChanged(auth, user => {
+    if (uid === user?.uid) return;
+    uid = user?.uid;
+    toggle.hidden = !uid;
+    setEnabled(Boolean(uid) && store.get(LS.dictionaryAudio) === "1");
+    setHdr();
+  });
+  return refreshCues;
+}
+;
+
 // --- dictionary-marks.js ---
 function dictionaryTokens(text) {
   const words = /[\p{L}\p{M}\p{N}]+(?:[-’'][\p{L}\p{M}\p{N}]+)*|[^\s]/gu;
@@ -1315,19 +1543,20 @@ function dictionaryTokens(text) {
 function dictionaryMatchIndex(entries) {
   const terms = new Map();
 
-  function add(text, translation, unit) {
+  function add(text, pair, unit) {
     const keys = dictionaryTokens(text).map(token => token.key);
     if (!keys.length) return;
     const signature = keys.join(" ");
-    if (!terms.has(signature)) terms.set(signature, { keys, translationsByUnit: new Map() });
-    const { translationsByUnit } = terms.get(signature);
-    if (!translationsByUnit.has(unit)) translationsByUnit.set(unit, new Set());
-    translationsByUnit.get(unit).add(translation);
+    if (!terms.has(signature)) terms.set(signature, { keys, pairsByUnit: new Map() });
+    const { pairsByUnit } = terms.get(signature);
+    if (!pairsByUnit.has(unit)) pairsByUnit.set(unit, new Map());
+    pairsByUnit.get(unit).set(JSON.stringify(pair), pair);
   }
 
   for (const entry of entries) {
-    add(entry.term, entry.translation, null);
-    if (entry.sourceText) add(entry.sourceText, entry.translation, entry.unit);
+    const pair = [entry.term, entry.translation];
+    add(entry.term, pair, null);
+    if (entry.sourceText) add(entry.sourceText, pair, entry.unit);
   }
   const byFirstWord = new Map();
   for (const match of terms.values()) {
@@ -1341,7 +1570,9 @@ function dictionaryMatchIndex(entries) {
   return byFirstWord;
 }
 
-function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
+function markDictionaryParagraph(entry, i, byFirstWord, attachTooltip) {
+  const paragraph = entry.card.querySelector(".pl");
+  const unit = i + 1;
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
     acceptNode: node => node.parentElement.closest("sup") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
@@ -1355,16 +1586,16 @@ function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
   const tokens = dictionaryTokens(text);
   const matches = [];
   for (let i = 0; i < tokens.length;) {
-    const match = byFirstWord.get(tokens[i].key)?.find(({ keys, translationsByUnit }) =>
-      (translationsByUnit.has(null) || translationsByUnit.has(unit))
+    const match = byFirstWord.get(tokens[i].key)?.find(({ keys, pairsByUnit }) =>
+      (pairsByUnit.has(null) || pairsByUnit.has(unit))
         && keys.every((key, offset) => tokens[i + offset]?.key === key));
     if (match) {
-      const { keys, translationsByUnit } = match;
-      const translations = new Set([
-        ...(translationsByUnit.get(null) ?? []),
-        ...(translationsByUnit.get(unit) ?? []),
-      ]);
-      matches.push({ start: tokens[i].start, end: tokens[i + keys.length - 1].end, translations });
+      const { keys, pairsByUnit } = match;
+      const pairs = [...new Map([
+        ...(pairsByUnit.get(null) ?? []),
+        ...(pairsByUnit.get(unit) ?? []),
+      ]).values()];
+      matches.push({ start: tokens[i].start, end: tokens[i + keys.length - 1].end, pairs });
       i += keys.length;
     } else {
       i++;
@@ -1373,8 +1604,9 @@ function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
 
   // Work backwards so splitting a text node cannot move the offsets of earlier
   // matches. Only wrap text; the reader's timed .w spans stay in place.
+  const timedMatches = [];
   let segmentIndex = segments.length - 1;
-  for (const { start, end, translations } of matches.reverse()) {
+  for (const { start, end, pairs } of matches.reverse()) {
     while (segmentIndex >= 0 && segments[segmentIndex].start >= end) segmentIndex--;
     const marks = [];
     for (let i = segmentIndex; i >= 0 && segments[i].end > start; i--) {
@@ -1390,8 +1622,19 @@ function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
       mark.append(textNode);
       marks.push(mark);
     }
-    attachTooltip(marks.reverse(), translations);
+    marks.reverse();
+    attachTooltip(marks, new Set(pairs.map(([, translation]) => translation)));
+    if (!entry.words || startOf(i) == null) continue;
+    const lastWord = entry.words.indexOf(marks.at(-1).closest(".w"));
+    const timing = entry.wordTimes[lastWord];
+    if (!timing) continue;
+    const [wordStart, wordEnd] = timing;
+    if (Number.isFinite(wordStart) && Number.isFinite(wordEnd) && wordEnd > wordStart
+        && wordEnd > startOf(i) && wordEnd <= endOf(i)) {
+      timedMatches.push({ end: wordEnd, pairs });
+    }
   }
+  return timedMatches;
 }
 
 function dictionaryTooltips() {
@@ -1467,7 +1710,7 @@ function dictionaryTooltips() {
   };
 }
 
-function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
+function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk, refreshCues) {
   const entries = firestore.collection(db, "dictionaryEntries");
   const query = firestore.query(entries, firestore.where("book", "==", book),
     firestore.where("chapter", "==", chapter));
@@ -1477,6 +1720,7 @@ function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
 
   function clearMarks() {
     tooltips.clear();
+    for (const entry of els) entry.dictionaryMatches = [];
     const parents = new Set();
     for (const mark of cardsEl.querySelectorAll(".dictionary-mark")) {
       parents.add(mark.parentNode);
@@ -1489,6 +1733,7 @@ function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
     unsubscribe?.();
     unsubscribe = undefined;
     clearMarks();
+    refreshCues?.();
     session = user ? { uid: user.uid } : null;
     if (!session) return;
     const current = session;
@@ -1496,14 +1741,19 @@ function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
     unsubscribe = firestore.onSnapshot(query, { includeMetadataChanges: true }, snapshot => {
       if (!isCurrent()) return;
       clearMarks();
-      if (snapshot.metadata.fromCache) return;
-      const index = dictionaryMatchIndex(snapshot.docs.map(doc => doc.data()));
-      if (!index.size) return;
-      for (const [i, { card }] of els.entries()) {
-        markDictionaryParagraph(card.querySelector(".pl"), i + 1, index, tooltips.attach);
+      if (!snapshot.metadata.fromCache) {
+        const index = dictionaryMatchIndex(snapshot.docs.map(doc => doc.data()));
+        if (index.size) {
+          for (const [i, entry] of els.entries()) {
+            entry.dictionaryMatches = markDictionaryParagraph(entry, i, index, tooltips.attach);
+          }
+        }
       }
+      refreshCues?.();
     }, () => {
-      if (isCurrent()) clearMarks();
+      if (!isCurrent()) return;
+      clearMarks();
+      refreshCues?.();
     });
   });
 }
@@ -1716,7 +1966,8 @@ async function initDictionary() {
     const auth = authSdk.getAuth(app);
     addDictionaryControls(book, chapter, db, firestore, auth, authSdk);
     addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk);
-    addDictionaryMarks(book, chapter, db, firestore, auth, authSdk);
+    const refreshCues = addDictionaryAudioControls(auth, authSdk);
+    addDictionaryMarks(book, chapter, db, firestore, auth, authSdk, refreshCues);
   } catch (error) {
     console.warn("Shared dictionary is unavailable.", error);
   }

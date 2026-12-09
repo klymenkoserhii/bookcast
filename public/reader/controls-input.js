@@ -6,6 +6,7 @@ function fmtRate(r) {
 volumeEl.addEventListener("input", () => {
   state.volume = Number(volumeEl.value) / 100;
   audio.volume = state.volume;
+  if (state.dictionaryClip) state.dictionaryClip.player.volume = state.volume;
   volumeOut.textContent = volumeEl.value + "%";
   store.set(LS.volume, volumeEl.value);
 });

@@ -123,8 +123,12 @@ audio.addEventListener("timeupdate", () => {
   // Safety net for background tabs, where requestAnimationFrame is throttled:
   // timeupdate still fires, so section boundaries keep working.
   if (state.playing && state.index != null && audio.currentTime >= state.endAt - 0.03) {
-    onSegmentEnd();
+    checkPolishBoundary();
   }
+});
+audio.addEventListener("seeking", () => {
+  state.dictionaryTime = null;
+  if (state.dictionaryClip) finishDictionaryClip(state.dictionaryClip);
 });
 audio.addEventListener("loadedmetadata", () => {
   clockEl.textContent = fmt(0) + " / " + fmt(audio.duration);
@@ -136,7 +140,7 @@ audio.addEventListener("loadedmetadata", () => {
 // Guard: switching sections calls pause() and play() back-to-back, and the
 // queued "pause" event must not cancel the section that just started.
 audio.addEventListener("pause", () => {
-  if (!audio.paused) return;
+  if (!audio.paused || state.dictionaryClip) return;
   if (state.playing) {
     cancelAnimationFrame(state.raf);
     state.playing = false;

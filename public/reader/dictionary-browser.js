@@ -81,6 +81,7 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
   dialog.innerHTML = `
     <header class="dictionary-browser-header">
       <h2 id="dictionary-browser-title">Shared dictionary</h2>
+      <button class="ctl dictionary-export" type="button">Export audio list</button>
       <button class="ctl dictionary-close" type="button">Close</button>
     </header>
     <form class="dictionary-filters" role="search">
@@ -96,7 +97,8 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
         <label><input type="radio" name="entries" value="mine"> My entries</label>
       </fieldset>
     </form>
-    <p class="dictionary-status" role="status"></p>
+    <p class="dictionary-status dictionary-export-status" role="status"></p>
+    <p class="dictionary-status dictionary-results-status" role="status"></p>
     <div class="dictionary-results"></div>
     <button class="ctl dictionary-more" type="button" hidden>Load more</button>
     <button class="ctl dictionary-retry" type="button" hidden>Retry</button>`;
@@ -105,19 +107,63 @@ function addDictionaryBrowser(book, chapter, db, firestore, auth, authSdk) {
   const filters = dialog.querySelector(".dictionary-filters");
   const search = filters.elements.namedItem("term");
   const results = dialog.querySelector(".dictionary-results");
-  const status = dialog.querySelector("[role=status]");
+  const status = dialog.querySelector(".dictionary-results-status");
+  const exportButton = dialog.querySelector(".dictionary-export");
+  const exportStatus = dialog.querySelector(".dictionary-export-status");
   const more = dialog.querySelector(".dictionary-more");
   const retry = dialog.querySelector(".dictionary-retry");
   let activeView = null;
   let ownerIds = null;
   let myEntries = null;
+  let exportRequest = null;
 
   function resetView() {
     activeView = null;
     ownerIds = myEntries = null;
     results.replaceChildren();
     status.textContent = "";
+    exportRequest = null;
+    exportButton.disabled = false;
+    exportStatus.textContent = "";
   }
+
+  exportButton.addEventListener("click", async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !dialog.open || exportRequest) return;
+    const request = exportRequest = {};
+    const isCurrentExport = () => exportRequest === request && dialog.open && auth.currentUser?.uid === uid;
+    exportButton.disabled = true;
+    exportStatus.textContent = "Exporting audio list…";
+    try {
+      const pairs = new Map();
+      let cursor = null;
+      do {
+        const { docs, next } = await dictionarySharedPage(db, firestore, "", cursor);
+        if (!isCurrentExport()) return;
+        for (const snapshot of docs) {
+          const { term, translation } = snapshot.data();
+          pairs.set(JSON.stringify([term, translation]), { term, translation });
+        }
+        cursor = next;
+      } while (cursor);
+      const blob = new Blob([JSON.stringify([...pairs.values()], null, 2) + "\n"], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "dictionary-pairs.json";
+      dialog.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      exportStatus.textContent = `Exported ${pairs.size} pairs.`;
+    } catch {
+      if (isCurrentExport()) exportStatus.textContent = "Couldn’t export the audio list. Please try again.";
+    } finally {
+      if (exportRequest === request) {
+        exportRequest = null;
+        exportButton.disabled = false;
+      }
+    }
+  });
 
   function refresh(message = "") {
     const uid = auth.currentUser?.uid;

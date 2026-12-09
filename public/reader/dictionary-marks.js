@@ -9,19 +9,20 @@ function dictionaryTokens(text) {
 function dictionaryMatchIndex(entries) {
   const terms = new Map();
 
-  function add(text, translation, unit) {
+  function add(text, pair, unit) {
     const keys = dictionaryTokens(text).map(token => token.key);
     if (!keys.length) return;
     const signature = keys.join(" ");
-    if (!terms.has(signature)) terms.set(signature, { keys, translationsByUnit: new Map() });
-    const { translationsByUnit } = terms.get(signature);
-    if (!translationsByUnit.has(unit)) translationsByUnit.set(unit, new Set());
-    translationsByUnit.get(unit).add(translation);
+    if (!terms.has(signature)) terms.set(signature, { keys, pairsByUnit: new Map() });
+    const { pairsByUnit } = terms.get(signature);
+    if (!pairsByUnit.has(unit)) pairsByUnit.set(unit, new Map());
+    pairsByUnit.get(unit).set(JSON.stringify(pair), pair);
   }
 
   for (const entry of entries) {
-    add(entry.term, entry.translation, null);
-    if (entry.sourceText) add(entry.sourceText, entry.translation, entry.unit);
+    const pair = [entry.term, entry.translation];
+    add(entry.term, pair, null);
+    if (entry.sourceText) add(entry.sourceText, pair, entry.unit);
   }
   const byFirstWord = new Map();
   for (const match of terms.values()) {
@@ -35,7 +36,9 @@ function dictionaryMatchIndex(entries) {
   return byFirstWord;
 }
 
-function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
+function markDictionaryParagraph(entry, i, byFirstWord, attachTooltip) {
+  const paragraph = entry.card.querySelector(".pl");
+  const unit = i + 1;
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
     acceptNode: node => node.parentElement.closest("sup") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
@@ -49,16 +52,16 @@ function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
   const tokens = dictionaryTokens(text);
   const matches = [];
   for (let i = 0; i < tokens.length;) {
-    const match = byFirstWord.get(tokens[i].key)?.find(({ keys, translationsByUnit }) =>
-      (translationsByUnit.has(null) || translationsByUnit.has(unit))
+    const match = byFirstWord.get(tokens[i].key)?.find(({ keys, pairsByUnit }) =>
+      (pairsByUnit.has(null) || pairsByUnit.has(unit))
         && keys.every((key, offset) => tokens[i + offset]?.key === key));
     if (match) {
-      const { keys, translationsByUnit } = match;
-      const translations = new Set([
-        ...(translationsByUnit.get(null) ?? []),
-        ...(translationsByUnit.get(unit) ?? []),
-      ]);
-      matches.push({ start: tokens[i].start, end: tokens[i + keys.length - 1].end, translations });
+      const { keys, pairsByUnit } = match;
+      const pairs = [...new Map([
+        ...(pairsByUnit.get(null) ?? []),
+        ...(pairsByUnit.get(unit) ?? []),
+      ]).values()];
+      matches.push({ start: tokens[i].start, end: tokens[i + keys.length - 1].end, pairs });
       i += keys.length;
     } else {
       i++;
@@ -67,8 +70,9 @@ function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
 
   // Work backwards so splitting a text node cannot move the offsets of earlier
   // matches. Only wrap text; the reader's timed .w spans stay in place.
+  const timedMatches = [];
   let segmentIndex = segments.length - 1;
-  for (const { start, end, translations } of matches.reverse()) {
+  for (const { start, end, pairs } of matches.reverse()) {
     while (segmentIndex >= 0 && segments[segmentIndex].start >= end) segmentIndex--;
     const marks = [];
     for (let i = segmentIndex; i >= 0 && segments[i].end > start; i--) {
@@ -84,8 +88,19 @@ function markDictionaryParagraph(paragraph, unit, byFirstWord, attachTooltip) {
       mark.append(textNode);
       marks.push(mark);
     }
-    attachTooltip(marks.reverse(), translations);
+    marks.reverse();
+    attachTooltip(marks, new Set(pairs.map(([, translation]) => translation)));
+    if (!entry.words || startOf(i) == null) continue;
+    const lastWord = entry.words.indexOf(marks.at(-1).closest(".w"));
+    const timing = entry.wordTimes[lastWord];
+    if (!timing) continue;
+    const [wordStart, wordEnd] = timing;
+    if (Number.isFinite(wordStart) && Number.isFinite(wordEnd) && wordEnd > wordStart
+        && wordEnd > startOf(i) && wordEnd <= endOf(i)) {
+      timedMatches.push({ end: wordEnd, pairs });
+    }
   }
+  return timedMatches;
 }
 
 function dictionaryTooltips() {
@@ -161,7 +176,7 @@ function dictionaryTooltips() {
   };
 }
 
-function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
+function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk, refreshCues) {
   const entries = firestore.collection(db, "dictionaryEntries");
   const query = firestore.query(entries, firestore.where("book", "==", book),
     firestore.where("chapter", "==", chapter));
@@ -171,6 +186,7 @@ function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
 
   function clearMarks() {
     tooltips.clear();
+    for (const entry of els) entry.dictionaryMatches = [];
     const parents = new Set();
     for (const mark of cardsEl.querySelectorAll(".dictionary-mark")) {
       parents.add(mark.parentNode);
@@ -183,6 +199,7 @@ function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
     unsubscribe?.();
     unsubscribe = undefined;
     clearMarks();
+    refreshCues?.();
     session = user ? { uid: user.uid } : null;
     if (!session) return;
     const current = session;
@@ -190,14 +207,19 @@ function addDictionaryMarks(book, chapter, db, firestore, auth, authSdk) {
     unsubscribe = firestore.onSnapshot(query, { includeMetadataChanges: true }, snapshot => {
       if (!isCurrent()) return;
       clearMarks();
-      if (snapshot.metadata.fromCache) return;
-      const index = dictionaryMatchIndex(snapshot.docs.map(doc => doc.data()));
-      if (!index.size) return;
-      for (const [i, { card }] of els.entries()) {
-        markDictionaryParagraph(card.querySelector(".pl"), i + 1, index, tooltips.attach);
+      if (!snapshot.metadata.fromCache) {
+        const index = dictionaryMatchIndex(snapshot.docs.map(doc => doc.data()));
+        if (index.size) {
+          for (const [i, entry] of els.entries()) {
+            entry.dictionaryMatches = markDictionaryParagraph(entry, i, index, tooltips.attach);
+          }
+        }
       }
+      refreshCues?.();
     }, () => {
-      if (isCurrent()) clearMarks();
+      if (!isCurrent()) return;
+      clearMarks();
+      refreshCues?.();
     });
   });
 }

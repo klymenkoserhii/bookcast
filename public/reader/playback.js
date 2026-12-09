@@ -56,6 +56,8 @@ function selectCard(i, opts) {
 function stop(resetButton = true) {
   state.playing = false;
   state.index = null;
+  state.dictionaryTime = null;
+  stopDictionaryClip();
   cancelAnimationFrame(state.raf);
   clearWord();
   audio.pause();
@@ -154,8 +156,10 @@ function playSection(i) {
   // Already inside this section and audible: pressing Continuous again (or
   // re-pressing play) must let the audio keep flowing instead of rewinding.
   const resumeInPlace = state.playing && state.index === i;
+  if (resumeInPlace && state.dictionaryClip) return;
 
   state.index = i;
+  if (!resumeInPlace) state.dictionaryTime = null;
   state.playing = true;
   state.endAt = endOf(i);
   // Remember where the listener is, so Continuous play can resume here later.
@@ -211,11 +215,85 @@ function tick() {
   els[i].card.style.setProperty("--p", pct.toFixed(1) + "%");
   if (state.progress === "word") updateWord(i, t);
 
-  if (t >= state.endAt - 0.03) {
-    onSegmentEnd();
-    return;
+  if (!checkPolishBoundary()) state.raf = requestAnimationFrame(tick);
+}
+
+function checkPolishBoundary() {
+  if (state.dictionaryClip) return true;
+  const t = audio.currentTime;
+  const previous = state.dictionaryTime;
+  state.dictionaryTime = t;
+  const cues = state.dictionaryCues[state.index] ?? [];
+  if (!audio.seeking && previous != null && t > previous) {
+    // Drop late cues (for example after background throttling) instead of
+    // interrupting narration for a term that has already passed.
+    const cue = cues.find(({ end }) => end > previous && end <= t
+      && end <= state.endAt && t - end <= 0.2);
+    if (cue) {
+      playDictionaryClip(cue.key);
+      return true;
+    }
   }
-  state.raf = requestAnimationFrame(tick);
+  if (t < state.endAt - 0.03 || cues.some(({ end }) => end > t && end <= state.endAt)) return false;
+  cancelAnimationFrame(state.raf);
+  onSegmentEnd();
+  return true;
+}
+
+function stopDictionaryClip() {
+  const clip = state.dictionaryClip;
+  if (!clip) return;
+  state.dictionaryClip = null;
+  clearTimeout(clip.timeout);
+  clip.events.abort();
+  clip.player.pause();
+  clip.player.removeAttribute("src");
+  clip.player.load();
+}
+
+function finishDictionaryClip(clip) {
+  if (state.dictionaryClip !== clip) return;
+  stopDictionaryClip();
+  if (!state.playing) return;
+  const boundaryHandled = checkPolishBoundary();
+  if (!state.playing || state.dictionaryClip) return;
+  const index = state.index;
+  audio.play().catch(error => {
+    if (error.name === "AbortError" || state.index !== index || !state.playing || !audio.paused) return;
+    state.continuous = false;
+    stop();
+    showBanner();
+  });
+  if (!boundaryHandled) tick();
+}
+
+function playDictionaryClip(key) {
+  const player = new Audio();
+  const events = new AbortController();
+  const clip = { player, events, timeout: null };
+  const options = { signal: events.signal };
+  const finish = () => finishDictionaryClip(clip);
+  const watchBuffering = () => {
+    clearTimeout(clip.timeout);
+    clip.timeout = setTimeout(finish, 3000);
+  };
+  player.addEventListener("playing", () => clearTimeout(clip.timeout), options);
+  player.addEventListener("waiting", watchBuffering, options);
+  player.addEventListener("ended", finish, options);
+  player.addEventListener("error", finish, options);
+  player.addEventListener("pause", () => {
+    if (player.ended) return;
+    state.continuous = false;
+    stop();
+  }, options);
+
+  state.dictionaryClip = clip;
+  cancelAnimationFrame(state.raf);
+  audio.pause();
+  player.volume = state.volume;
+  player.src = dictionaryAudioUrl(`${key}.webm`);
+  watchBuffering();
+  player.play().catch(finish);
 }
 
 /**
@@ -226,6 +304,7 @@ function tick() {
  */
 function advanceSection(i) {
   state.index = i;
+  state.dictionaryTime = audio.currentTime;
   state.playing = true;
   state.endAt = endOf(i);
   // Remember where the listener is, so Continuous play can resume here later.

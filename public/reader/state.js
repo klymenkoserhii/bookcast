@@ -26,6 +26,7 @@ const LS = { theme: "reader.theme", volume: "reader.volume", rate: "reader.rate"
              collapsed: "reader.collapsed",
              progress: "reader.progress",
              playMode: "reader.playMode",
+             dictionaryAudio: "reader.dictionaryAudio",
              selected: "reader.selected:" + PAGE, last: "reader.last:" + PAGE };
 
 
@@ -42,6 +43,9 @@ const state = {
   uaOpen: false,
   progress: "section", // progress display mode: "section" hairline or "word" underline
   wordEl: null,        // <span class="w"> currently underlined
+  dictionaryCues: [],  // timed dictionary clips by Polish unit, empty when disabled
+  dictionaryTime: null,
+  dictionaryClip: null,
   selected: null,     // card picked as the next starting point
   lastIndex: null,    // last section that was actually played
   uaIndex: null,      // Ukrainian narration unit currently playing

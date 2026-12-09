@@ -1,8 +1,11 @@
 const { test, expect } = require('@playwright/test');
+const { execFileSync } = require('node:child_process');
+const { readFile } = require('node:fs/promises');
 const { resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const pilot = '/scena-teatralna-trojki/chapter-02.html';
+const sourceClip = '8a23f303b112e9b3329f1b24a0309380dcd7943b8c97affbc77f500afd58bf47';
 const firebase = {
   app: 'export const initializeApp = () => ({});',
   auth: `
@@ -178,6 +181,139 @@ test('signed-out readers see no dictionary controls', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Add word' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Shared dictionary' })).toHaveCount(0);
   await expect(page.locator('.dictionary-mark')).toHaveCount(0);
+});
+
+test('audio export includes unique pairs across shared dictionary pages regardless of search', async ({ page }) => {
+  await mockFirebase(page, true);
+  const pairs = Array.from({ length: 35 }, (_, i) => ({
+    term: `słowo ${String(i).padStart(2, '0')}`,
+    translation: `переклад ${i}`,
+  }));
+  pairs.push({ term: pairs[29].term, translation: 'інший переклад' });
+  await page.addInitScript(pairs => {
+    [...pairs, pairs[29]].forEach((pair, i) => {
+      localStorage.setItem(`dictionaryEntries/${i}`, JSON.stringify({
+        ...pair, termKey: pair.term, book: 'scena-teatralna-trojki', chapter: 2, unit: 4,
+      }));
+    });
+  }, pairs);
+  await page.goto(pilot);
+  await page.getByRole('button', { name: 'Shared dictionary' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Shared dictionary' });
+  const search = dialog.getByRole('searchbox');
+  await search.fill('nieznane');
+  await search.press('Enter');
+  await expect(dialog.getByText('No matching entries.')).toBeVisible();
+  const downloaded = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export audio list' }).click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe('dictionary-pairs.json');
+  const exported = JSON.parse(await readFile(await file.path(), 'utf8'));
+  expect(exported).toHaveLength(pairs.length);
+  expect(exported).toEqual(expect.arrayContaining(pairs));
+});
+
+test('timed dictionary matches use the same pair keys as the local clip builder', async ({ page }) => {
+  const pairs = [
+    ['rozgryźć', 'збагнути'],
+    ['rozgryźć'.normalize('NFD'), 'збагнути'],
+    ['rozgryźć', 'розкусити'],
+    ['"Czyżby?"', '«Невже?»'],
+  ];
+  const pythonKeys = JSON.parse(execFileSync('python3', ['-c', [
+    'import json, sys',
+    'from scripts.build_dictionary_audio import clip_key',
+    'print(json.dumps([clip_key(*pair) for pair in json.load(sys.stdin)]))',
+  ].join('\n')], { input: JSON.stringify(pairs), encoding: 'utf8' }));
+
+  await mockFirebase(page, true);
+  await page.addInitScript(() => {
+    localStorage.setItem('dictionaryEntries/alias', JSON.stringify({
+      term: 'rozgryźć', termKey: 'rozgryźć', translation: 'збагнути', sourceText: 'rozgryzły',
+      book: 'scena-teatralna-trojki', chapter: 2, unit: 145,
+    }));
+  });
+  await page.goto(`${pilot}#u-145`);
+  const mark = page.locator('#u-145 .dictionary-mark').filter({ hasText: /^rozgryzły$/ });
+  await expect(mark).toBeVisible();
+  const result = await mark.evaluate(async (node, { pairs, available }) => {
+    const entry = els[144];
+    const end = entry.wordTimes[entry.words.indexOf(node.closest('.w'))][1];
+    const index = dictionaryMatchIndex([{ term: 'rozgryzły', translation: 'збагнути' }]);
+    const untimed = document.createElement('article');
+    untimed.innerHTML = '<p class="pl">rozgryzły</p>';
+    return {
+      keys: await Promise.all(pairs.map(pair => dictionaryClipKey(...pair))),
+      end,
+      resolved: await resolveDictionaryAudioCues([entry.dictionaryMatches], new Set([available])),
+      missing: await resolveDictionaryAudioCues([entry.dictionaryMatches], new Set()),
+      untimed: markDictionaryParagraph({ card: untimed }, 144, index, () => {}),
+    };
+  }, { pairs, available: sourceClip });
+  expect(result.keys).toEqual(pythonKeys);
+  expect(result.keys.slice(0, 2)).toEqual([sourceClip, sourceClip]);
+  expect(result.keys[2]).not.toBe(sourceClip);
+  expect(result.resolved).toEqual([[{ end: result.end, key: sourceClip }]]);
+  expect(result.missing).toEqual([[]]);
+  expect(result.untimed).toEqual([]);
+});
+
+test('dictionary clips are opt-in, play the published pair and remember the setting', async ({ page }) => {
+  await mockFirebase(page, true);
+  await page.addInitScript(() => {
+    localStorage.setItem('dictionaryEntries/alias', JSON.stringify({
+      term: 'rozgryźć', termKey: 'rozgryźć', translation: 'збагнути', sourceText: 'rozgryzły',
+      book: 'scena-teatralna-trojki', chapter: 2, unit: 145,
+    }));
+  });
+  const requests = [];
+  await page.route('**/dictionary/audio/**', route => {
+    const file = new URL(route.request().url()).pathname.split('/').at(-1);
+    requests.push(file);
+    return file === 'manifest.json'
+      ? route.fulfill({ json: { version: 1, clips: [sourceClip] } })
+      : route.fulfill({
+        path: resolve('public/andersen-basnie/audio/chapter-15.webm'), contentType: 'audio/webm',
+      });
+  });
+  await page.goto(`${pilot}#u-145`);
+  const toggle = page.getByRole('button', { name: 'Play dictionary clips' });
+  const audio = page.locator('#audio');
+  const play = page.locator('#u-145 .pl-row .play');
+  const mark = page.locator('#u-145 .dictionary-mark').filter({ hasText: /^rozgryzły$/ });
+  await expect(mark).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => audio.evaluate(element => element.readyState)).toBeGreaterThanOrEqual(1);
+  const end = await page.evaluate(() => els[144].dictionaryMatches[0].end);
+  async function approachTerm() {
+    await play.click();
+    await expect.poll(() => audio.evaluate(el => !el.paused)).toBe(true);
+    await audio.evaluate((el, end) => { el.currentTime = end - 0.3; }, end);
+  }
+  await approachTerm();
+  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(end + 0.1);
+  expect(requests).toEqual([]);
+  await play.click();
+
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => state.dictionaryCues[144]?.[0]?.key)).toBe(sourceClip);
+  await approachTerm();
+  await expect.poll(() => page.evaluate(() => {
+    const player = state.dictionaryClip?.player;
+    return Boolean(player && player.currentTime > 0 && audio.paused);
+  })).toBe(true);
+  expect(requests).toEqual(['manifest.json', `${sourceClip}.webm`]);
+
+  await page.evaluate(() => {
+    sessionStorage.removeItem('dictionaryUser');
+    document.dispatchEvent(new Event('dictionary-auth-change'));
+  });
+  await expect(toggle).toBeHidden();
+  await expect.poll(() => page.evaluate(() => !state.dictionaryClip && !audio.paused)).toBe(true);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('all hosted books offer the dictionary; vocabulary pages and local files do not load Firebase', async ({ page }) => {
