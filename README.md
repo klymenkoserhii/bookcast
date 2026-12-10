@@ -132,6 +132,18 @@ so a batch cannot accidentally reuse clips from a different voice profile.
 
 #### 4. Review and publish
 
+Automatically transcribe every clip before listening: it splits each WebM at the
+pause between the languages, runs Whisper with the forced `pl`/`uk` languages, and
+regenerates `audio-checks.json` plus `review.html` in the review folder:
+
+```bash
+"$OMNIVOICE_PY" scripts/check_dictionary_audio.py "$PAIRS" --only-new
+```
+
+Open `work/dictionary-audio/review.html` in a browser to listen to the batch.
+Whisper often mis-spells short phrases, so treat a mismatch as a prompt to listen,
+not as proof of a bad clip. Regenerate anything that sounds wrong with `--overwrite`.
+
 Open the generated WebMs in a browser or media player and listen before publishing.
 To identify a single clip from a small input, look at the `clips` list in the
 generated `manifest.json`. Use a full dictionary export for site releases: the
